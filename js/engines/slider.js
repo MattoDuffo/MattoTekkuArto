@@ -15,7 +15,7 @@ import { n } from '../core/glsl.js';
 export default {
   id: 'slider',
   defaultRounds: 4,
-  round({ el, item, rng }) {
+  round({ el, item, rng, assist }) {
     return new Promise((resolve) => {
       const vals = {}, target = {};
       for (const p of item.params) {
@@ -41,6 +41,18 @@ export default {
       }
       const btn = h('button.btn.block', 'Check');
       el.append(btn);
+      if (assist) {
+        const tol = item.tolerance ?? 0.05;
+        // Hint: which way to move each slider, based on where they are right now.
+        assist.hint = () => '<ul>' + item.params.map((p) => {
+          const e = (vals[p.name] - p.target) / (p.max - p.min);
+          const name = `<b>${p.label || p.name}</b>`;
+          if (Math.abs(e) <= tol) return `<li>${name} ✓ about right</li>`;
+          const how = Math.abs(e) > 0.3 ? 'a lot' : Math.abs(e) > 0.1 ? 'a bit' : 'just a little';
+          return `<li>${name}: move it ${e > 0 ? 'down ⬅️' : 'up ➡️'} ${how}</li>`;
+        }).join('') + '</ul><p class="small dim">Move the sliders and tap Hint again to re-check.</p>';
+        assist.help = () => '<p>Target values: ' + item.params.map((p) => `${p.label || p.name} = <b class="mono">${n(p.target)}</b>`).join(', ') + '</p>';
+      }
       btn.onclick = () => {
         btn.disabled = true;
         let score;

@@ -119,6 +119,19 @@ Common item media fields (all engines that show a prompt): `prompt` (html), `sub
 `code` (glsl string), `shader` (spec), `shaders: [{spec, label}]`, `graph: {fns, opts}`,
 `color: [r,g,b]`, `visual: (el) => {}`, `explain` (html or `(el) => {}`).
 
+### Hint & Help (every game round shows 💡 Hint and 🆘 Help buttons)
+
+* `hint` (html, `(el) => {}` or `(item) => html`) — a **nudge in the right direction**, never the
+  answer ("Think about which way uv.y grows", "What does fract() do to values above 1?"). Can also
+  be set once on the game: `hint: (item) => ...`.
+* `help` — the **full reasoning**. Optional: defaults to `explain`, so a good `explain` already
+  covers it.
+* Engines add an automatic nudge on top (quiz: rules out a wrong option; numeric: gives a range;
+  slider: "move it up/down"; order: reveals the next step; tap: which area; codefill: fills a blank;
+  paint: solves a pixel). Without an authored `hint`, the concept's lesson `.note`s are shown as
+  "Key idea from the lesson" — so good notes make good hints.
+* Using Hint makes the round count 80%, Help 50% (`HINT_FACTOR` / `HELP_FACTOR` in `core/runner.js`).
+
 | engine | item fields | notes |
 |---|---|---|
 | `mcq` | `options: [{text}|{code}|{shader}|{color}|{graph}|'str']`, `answer` (index, default 0), `grid`, `noShuffle` | Options shuffled. Use `q(prompt, [correct, ...wrong], explain)` and `tf(statement, bool, explain, level)` from the kit, and `distinct(rng, correct, makeWrong, 4, keyFn)` to build unique distractors. |

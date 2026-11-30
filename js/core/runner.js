@@ -49,7 +49,12 @@ export function runSession(root, opts) {
   const top = h('div.game-top', quit, h('div.progress', bar), scoreEl);
   const subtitle = h('div.game-title');
   const stage = h('div');
-  root.append(top, subtitle, stage);
+  // Hint / Help bar (shared by every engine; engines can plug in smarter behaviour via ctx.assist)
+  const hintBtn = h('button.assist-btn.hint', '💡 Hint');
+  const helpBtn = h('button.assist-btn.help', '🆘 Help');
+  const assistBar = h('div.assist', hintBtn, helpBtn);
+  const assistPanel = h('div.assist-panel');
+  root.append(top, subtitle, assistBar, assistPanel, stage);
 
   async function nextRound() {
     if (aborted) return;
@@ -67,22 +72,39 @@ export function runSession(root, opts) {
     const key = concept.id + '/' + game.id;
     if (!used.has(key)) used.set(key, new Set());
     let result;
+    const assist = { hint: null, help: null };
+    const usedAssist = { hint: false, help: false };
+    let hintCount = 0;
+    let item = null;
+    clear(assistPanel); assistPanel.className = 'assist-panel';
+    hintBtn.disabled = helpBtn.disabled = false;
+    hintBtn.onclick = () => {
+      usedAssist.hint = true; hintCount++;
+      showAssist('hint', buildHint(item, assist, concept, game, hintCount));
+    };
+    helpBtn.onclick = () => {
+      usedAssist.help = true;
+      showAssist('help', buildHelp(item, assist, concept));
+    };
     try {
       if (!eng) throw new Error('Unknown engine ' + game.engine);
-      let item;
       // retry generation a few times if a generator throws
       for (let tries = 0; ; tries++) {
         try { item = makeItem(game, rng, level, used.get(key)); break; } catch (e) { if (tries > 3) throw e; }
       }
-      result = await eng.round({ el: stage, item, game, concept, level, rng, roundIndex: idx, totalRounds: plan.length });
+      result = await eng.round({ el: stage, item, game, concept, level, rng, roundIndex: idx, totalRounds: plan.length, assist });
     } catch (e) {
       console.error(e);
       stage.append(h('div.card', h('b', 'This round crashed 😬'), h('pre.code.wrap', String(e && e.stack || e))));
       result = { score: null };
     }
     if (aborted) return;
+    hintBtn.disabled = helpBtn.disabled = true;
+    clear(assistPanel); assistPanel.className = 'assist-panel';
     if (result.score != null) {
-      const s = Math.max(0, Math.min(1, result.score));
+      const factor = usedAssist.help ? HELP_FACTOR : usedAssist.hint ? HINT_FACTOR : 1;
+      if (factor < 1) result.assisted = usedAssist.help ? 'help' : 'hint';
+      const s = Math.max(0, Math.min(1, result.score)) * factor;
       store.recordRound(concept.id, game.id, s);
       (perConcept[concept.id] ||= []).push(s);
       (perGame[key] ||= []).push(s);
@@ -104,6 +126,7 @@ export function runSession(root, opts) {
       const icon = s == null ? '⚠️' : s >= 0.8 ? '✅' : s >= 0.4 ? '🟡' : '❌';
       const sheet = h('div.sheet.' + cls,
         h('div.verdict', icon, ' ', msg, s != null && s < 0.999 && s > 0 ? h('span.pill', Math.round(s * 100) + '%') : null),
+        result.assisted ? h('div.small.dim', result.assisted === 'help' ? `🆘 Help used — round counts ${Math.round(HELP_FACTOR * 100)}%.` : `💡 Hint used — round counts ${Math.round(HINT_FACTOR * 100)}%.`) : null,
         result.answerText ? h('div', { html: result.answerText }) : null,
         result.explain ? h('div.explain', rich(result.explain)) : null,
         h('div.spacer'),
@@ -118,6 +141,16 @@ export function runSession(root, opts) {
         resolve();
       }
     });
+  }
+
+  function showAssist(kind, content) {
+    clear(assistPanel);
+    assistPanel.className = 'assist-panel open ' + kind;
+    assistPanel.append(
+      h('div.assist-head', h('b', kind === 'hint' ? '💡 Hint' : '🆘 Help — the full reasoning'),
+        h('button.assist-close', { onclick: () => { clear(assistPanel); assistPanel.className = 'assist-panel'; }, 'aria-label': 'Close' }, '✕')),
+      content);
+    assistPanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   function finish(early) {
@@ -157,6 +190,63 @@ export function runSession(root, opts) {
   window.addEventListener('hashchange', onHash);
 
   nextRound();
+}
+
+// Using assistance still lets you finish the round, but it counts for less in your stats.
+const HINT_FACTOR = 0.8, HELP_FACTOR = 0.5;
+
+const call = (fn, ...a) => (typeof fn === 'function' ? fn(...a) : fn);
+
+/** Hint = a nudge in the right direction, never the answer. */
+function buildHint(item, assist, concept, game, count) {
+  const d = h('div');
+  const authored = item && (call(item.hint, item) ?? call(game.hint, item));
+  if (authored) d.append(rich(authored));
+  const mech = assist.hint ? assist.hint(count) : null;   // engine nudge (rule out an option, "go higher"…)
+  if (mech) d.append(rich(mech));
+  if (!authored) {
+    const ideas = keyIdeas(concept);
+    if (ideas.length) {
+      const pickIdea = ideas[(count - 1) % ideas.length];
+      d.append(h('div.note', h('div.small.dim', 'Key idea from the lesson'), h('div', { html: pickIdea })));
+      if (ideas.length > 1) d.append(h('div.small.dim', 'Tap Hint again for another nudge.'));
+    }
+  }
+  if (!d.childNodes.length) d.append(h('p', 'Look closely at what changes between the options, and think about what each part of the code does to uv / the colour.'));
+  return d;
+}
+
+/** Help = the full reasoning (usually also gives the answer away). */
+function buildHelp(item, assist, concept) {
+  const d = h('div');
+  const why = item && (call(item.help, item) ?? item.explain);
+  const reveal = assist.help ? assist.help() : null;     // engine shows the answer in place
+  if (reveal) d.append(rich(reveal));
+  if (why) d.append(h('div.explain', rich(why)));
+  if (!why) {
+    const ideas = keyIdeas(concept);
+    if (ideas.length) d.append(h('div.note', ideas.map((x) => h('p', { html: x }))));
+  }
+  if (concept.lesson && concept.lesson.length) d.append(h('a.small', { href: '#/lesson/' + concept.id }, '📖 Open the lesson for this concept'));
+  if (!d.childNodes.length) d.append(h('p', 'No extra explanation for this one — check the lesson for this concept.'));
+  return d;
+}
+
+/** The ".note" takeaways from a concept's lesson slides (cached). */
+const ideasCache = new Map();
+function keyIdeas(concept) {
+  if (ideasCache.has(concept.id)) return ideasCache.get(concept.id);
+  const out = [];
+  for (const sl of concept.lesson || []) {
+    for (const src of [sl.body, sl.after]) {
+      if (typeof src !== 'string') continue;
+      const t = document.createElement('template');
+      t.innerHTML = src;
+      t.content.querySelectorAll('.note').forEach((n) => out.push(n.innerHTML));
+    }
+  }
+  ideasCache.set(concept.id, out);
+  return out;
 }
 
 function pick(a) { return a[Math.floor(Math.random() * a.length)]; }

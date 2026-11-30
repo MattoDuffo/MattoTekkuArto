@@ -12,7 +12,7 @@ import { wait } from './common.js';
 export default {
   id: 'buckets',
   defaultRounds: 3,
-  round({ el, item, rng }) {
+  round({ el, item, rng, assist }) {
     return new Promise((resolve) => {
       if (item.prompt) el.append(h('div.prompt', { html: item.prompt + (item.sub ? `<span class="sub">${item.sub}</span>` : '') }));
       const cards = rng.shuffle(item.items.slice()).slice(0, item.count || item.items.length);
@@ -23,7 +23,7 @@ export default {
       const btns = h('div.buckets', { style: { gridTemplateColumns: item.buckets.length === 2 ? '1fr 1fr' : item.buckets.length === 4 ? '1fr 1fr' : '1fr' } });
       el.append(counter, card, btns);
       let busy = false;
-      const show = () => {
+      let show = () => {
         counter.textContent = `${k + 1} / ${cards.length}`;
         card.className = 'bucket-card';
         card.innerHTML = '';
@@ -49,6 +49,25 @@ export default {
         }, b));
       });
       show();
+      if (assist) {
+        // Hint: if there are more than two buckets, rule out a wrong one for the current card.
+        assist.hint = () => {
+          const c = cards[k]; if (!c) return null;
+          const wrong = [...btns.children].filter((b, bi) => bi !== c.bucket && !b.classList.contains('ruled-out'));
+          if (item.buckets.length > 2 && wrong.length > 1) {
+            const b = rng.pick(wrong); b.classList.add('ruled-out');
+            return `<p>For this card, it's <b>not</b> "${b.textContent}".</p>`;
+          }
+          return null;
+        };
+        assist.help = () => {
+          const c = cards[k]; if (!c) return null;
+          return `<p>This card goes in <b>${item.buckets[c.bucket]}</b>${c.why ? ' — ' + c.why : '.'}</p>`;
+        };
+        // clear ruled-out marks when the next card appears
+        const _show = show;
+        show = () => { [...btns.children].forEach((b) => b.classList.remove('ruled-out')); _show(); };
+      }
       function finish() {
         const d = h('div');
         if (mistakes.length) {

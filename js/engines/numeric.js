@@ -13,7 +13,7 @@ import { n } from '../core/glsl.js';
 export default {
   id: 'numeric',
   defaultRounds: 6,
-  round({ el, item }) {
+  round({ el, item, assist, rng }) {
     return new Promise((resolve) => {
       el.append(...media(item));
       const ans = Array.isArray(item.answer) ? item.answer : [item.answer];
@@ -52,6 +52,25 @@ export default {
       const check = h('button.btn', { style: { gridColumn: fields.length > 1 ? 'span 2' : 'span 3' } }, 'Check');
       pad.append(check);
       el.append(pad);
+      if (assist) {
+        const label = (i) => ans.length > 1 ? `<b>${item.labels ? item.labels[i] : 'component ' + (i + 1)}</b>: ` : '';
+        const offs = ans.map(() => (rng ? rng.float(0.25, 0.75) : 0.4));
+        assist.hint = (count) => '<ul>' + ans.map((a, i) => {
+          if (Math.abs(a) < 1e-9) return `<li>${label(i)}think about what happens when something is multiplied by, or measured from, zero…</li>`;
+          // 1st tap: a wide bracket; 2nd+ tap: a tighter one
+          const mag = Math.pow(10, Math.ceil(Math.log10(Math.abs(a) + 1e-9)));
+          const w = count > 1 ? mag / 10 : mag / 2;
+          // place the answer somewhere inside the bracket (never on an edge), snapped to nice numbers
+          const snap = w / 5, r = offs[i];
+          let lo = Math.round((a - r * w) / snap) * snap;
+          if (a > 0 && lo < 0) lo = 0;
+          if (a < 0 && lo + w > 0) lo = -w;
+          lo = +lo.toFixed(6); const hi = +(lo + w).toFixed(6);
+          const sign = a < 0 ? 'negative' : 'positive';
+          return `<li>${label(i)}it's ${sign}, between <b class="mono">${n(lo)}</b> and <b class="mono">${n(hi)}</b>.</li>`;
+        }).join('') + '</ul>' + (count < 2 ? '<p class="small dim">Tap Hint again for a tighter range.</p>' : '');
+        assist.help = () => `<p>Answer: <b class="mono">${ans.length > 1 ? (item.wrap || '') + '(' + ans.map((a) => n(a)).join(', ') + ')' : n(ans[0])}</b></p>`;
+      }
       check.onclick = () => {
         if (vals.some((v) => v === '' || v === '-' || isNaN(parseFloat(v)))) {
           active = vals.findIndex((v) => v === '' || isNaN(parseFloat(v))); paint(); return;

@@ -13,7 +13,7 @@ import { media, optionContent, wait } from './common.js';
 export default {
   id: 'mcq',
   defaultRounds: 8,
-  round({ el, item, rng }) {
+  round({ el, item, rng, assist }) {
     return new Promise((resolve) => {
       el.append(...media(item));
       const opts = item.options.map((o, i) => ({ o: typeof o === 'object' ? o : { text: o }, correct: i === (item.answer ?? 0) }));
@@ -35,6 +35,20 @@ export default {
       });
       btns.forEach((b) => box.appendChild(b));
       el.appendChild(box);
+      if (assist) {
+        // Hint: rule out one wrong option per tap, always leaving at least two to choose from.
+        assist.hint = () => {
+          const left = btns.filter((b, j) => !opts[j].correct && !b.disabled);
+          if (left.length <= 1) return '<p>Only two options left — one of them is right. Compare them carefully.</p>';
+          const b = rng.pick(left);
+          b.disabled = true; b.classList.add('ruled-out');
+          return `<p>Ruled out one wrong answer (greyed out).${left.length - 1 > 1 ? ' Tap Hint again to remove another.' : ''}</p>`;
+        };
+        assist.help = () => {
+          btns.forEach((b, j) => { if (opts[j].correct) b.classList.add('reveal'); });
+          return '<p>The correct answer is outlined in green. Here is why:</p>';
+        };
+      }
     });
   },
 };

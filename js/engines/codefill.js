@@ -18,7 +18,7 @@ const EMPTY = { frag: 'col = vec3(0.1 + 0.04 * checker(uv, 8.0));' };
 export default {
   id: 'codefill',
   defaultRounds: 5,
-  round({ el, item, rng }) {
+  round({ el, item, rng, assist }) {
     return new Promise((resolve) => {
       if (item.prompt) el.append(h('div.prompt', { html: item.prompt + (item.sub ? `<span class="sub">${item.sub}</span>` : '') }));
       if (item.code) el.append(codeBlock(item.code, 'wrap'));
@@ -57,6 +57,25 @@ export default {
       const btn = h('button.btn.block', 'Check');
       el.append(code, h('div.small.dim', 'Tap a blank, then pick a token.'), chips, h('div.spacer'), btn);
       render();
+      if (assist) {
+        // Hint: fill (or fix) one blank with the right token.
+        assist.hint = () => {
+          const i = vals.findIndex((v, k) => v !== answers[k]);
+          if (i < 0) return '<p>All your blanks are already right — tap Check!</p>';
+          vals[i] = answers[i];
+          const nextEmpty = vals.findIndex((v) => v == null);
+          active = nextEmpty >= 0 ? nextEmpty : i;
+          render();
+          if (yView) yView.update(vals.some((v) => v == null) ? EMPTY : item.build(vals));
+          return `<p>Filled blank #${i + 1} for you: <code>${answers[i]}</code></p>`;
+        };
+        assist.help = () => {
+          const sol = item.template.replace(/\[\[(\d+)\]\]/g, (_, i) => `{{hl:${answers[+i]}:hl}}`);
+          const d = h('div', h('p', 'One correct solution:'));
+          d.append(h('pre.code.wrap', { html: highlight(sol) }));
+          return d;
+        };
+      }
       btn.onclick = () => {
         btn.disabled = true;
         const exact = vals.every((v, i) => v === answers[i]);
