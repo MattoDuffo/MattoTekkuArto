@@ -142,7 +142,46 @@ export function slider(def, onChange) {
   const val = h('b', fmt(def.value));
   const input = h('input', { type: 'range', min: def.min, max: def.max, step: def.step ?? 0.01, value: def.value });
   input.addEventListener('input', () => { val.textContent = fmt(+input.value); onChange(+input.value); });
-  const el = h('div.ctrl', h('div.lab', h('span', def.label || def.name), val), input);
+  // Big touch zone: the whole row is grabbable, and you don't need to hit the thumb.
+  // The native input keeps keyboard/accessibility support but ignores pointers itself.
+  const zone = h('div.range-zone', input);
+  const THUMB = 32; // keep in sync with the thumb size in app.css
+  const setFromX = (x) => {
+    const r = input.getBoundingClientRect();
+    const min = +input.min, max = +input.max, step = +input.step || 0;
+    let f = (x - r.left - THUMB / 2) / Math.max(1, r.width - THUMB);
+    f = Math.min(1, Math.max(0, f));
+    let v = min + f * (max - min);
+    if (step > 0) v = Math.round((v - min) / step) * step + min;
+    v = Math.min(max, Math.max(min, +v.toFixed(10)));
+    if (v !== +input.value) { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); }
+  };
+  let drag = null;
+  zone.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, live: e.pointerType !== 'touch' };
+    zone.setPointerCapture?.(e.pointerId);
+    if (drag.live) { e.preventDefault(); input.focus({ preventScroll: true }); zone.classList.add('active'); setFromX(e.clientX); }
+  });
+  zone.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.live) {
+      // touch: start dragging once the finger moves sideways (vertical = page scroll)
+      const dx = Math.abs(e.clientX - drag.x), dy = Math.abs(e.clientY - drag.y);
+      if (dx < 4 && dy < 4) return;
+      if (dy > dx) { drag = null; return; }
+      drag.live = true; zone.classList.add('active');
+    }
+    setFromX(e.clientX);
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (e.type === 'pointerup') setFromX(e.clientX); // a simple tap jumps there
+    drag = null; zone.classList.remove('active');
+  };
+  zone.addEventListener('pointerup', end);
+  zone.addEventListener('pointercancel', () => { drag = null; zone.classList.remove('active'); });
+  const el = h('div.ctrl', h('div.lab', h('span', def.label || def.name), val), zone);
   el.input = input;
   el.set = (v) => { input.value = v; val.textContent = fmt(+v); };
   return el;
