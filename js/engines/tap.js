@@ -15,7 +15,7 @@ import { media } from './common.js';
 export default {
   id: 'tap',
   defaultRounds: 6,
-  round({ el, item }) {
+  round({ el, item, assist }) {
     return new Promise((resolve) => {
       const { shader, ...rest } = item;
       el.append(...media(rest));
@@ -53,6 +53,16 @@ export default {
       }
       const btn = h('button.btn.block', { disabled: true, style: { marginTop: '12px' } }, 'Confirm');
       el.append(h('div.small.dim.center', 'Tap (or drag) to place the marker.'), btn);
+      if (assist && targets.length) {
+        const where = ([u, v], n3) => {
+          const cols = n3 ? ['left', 'centre', 'right'] : ['left', 'right'], rows = n3 ? ['bottom', 'middle', 'top'] : ['bottom', 'top'];
+          const k = cols.length;
+          const c = cols[Math.min(k - 1, Math.floor(u * k))], r = rows[Math.min(k - 1, Math.floor(v * k))];
+          return c === r ? 'the centre' : `the ${r}-${c}`.replace('middle-centre', 'centre');
+        };
+        assist.hint = (count) => `<p>Look in ${where(targets[0], count > 1)} ${count > 1 ? 'ninth' : 'quarter'} of the image${targets.length > 1 ? ' (one of several right spots)' : ''}.</p>${count < 2 ? '<p class="small dim">Tap Hint again to narrow it down.</p>' : ''}`;
+        assist.help = () => `<p>The answer is around uv ≈ (${targets[0][0].toFixed(2)}, ${targets[0][1].toFixed(2)}) — remember (0,0) is bottom-left.</p>`;
+      }
       btn.onclick = () => {
         btn.disabled = true; reveal = true; redraw();
         let score;

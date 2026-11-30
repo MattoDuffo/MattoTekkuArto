@@ -15,7 +15,7 @@ import { media } from './common.js';
 export default {
   id: 'paint',
   defaultRounds: 4,
-  round({ el, item }) {
+  round({ el, item, assist }) {
     return new Promise((resolve) => {
       el.append(...media(item));
       const W = item.w || 6, H = item.h || 6;
@@ -53,6 +53,22 @@ export default {
       pbtns.forEach((b) => palEl.append(b));
       const btn = h('button.btn.block', 'Run on GPU ▶');
       el.append(h('div.small.dim.center', 'Pick a colour, then tap or drag over pixels. Bottom-left is uv (0,0).'), palEl, grid, btn);
+      if (assist) {
+        // Hint: work out one pixel for you (bottom-left first, like reading uv).
+        assist.hint = () => {
+          const order = cells.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+          const c = order.find((c) => item.solve(c.u, c.v, c.x, c.y) !== c.val);
+          if (!c) return '<p>Every pixel already matches — run it!</p>';
+          c.val = item.solve(c.u, c.v, c.x, c.y); paintCell(c);
+          c.el.classList.add('hinted');
+          return `<p>Pixel at uv ≈ (${c.u.toFixed(2)}, ${c.v.toFixed(2)}) is now filled in correctly (outlined). Plug that uv into the code and see why.</p>`;
+        };
+        assist.help = () => {
+          const ans = h('div.pgrid', { style: { gridTemplateColumns: `repeat(${W}, 1fr)`, maxWidth: Math.min(200, W * 34) + 'px' } });
+          cells.forEach((c) => ans.append(h('div.cell', { style: { background: css(pal[item.solve(c.u, c.v, c.x, c.y)].color) } })));
+          return h('div', h('p', 'The GPU would output:'), ans);
+        };
+      }
       btn.onclick = () => {
         btn.disabled = true;
         let right = 0;

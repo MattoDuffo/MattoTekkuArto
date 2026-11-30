@@ -17,19 +17,19 @@ import { media } from './common.js';
 export default {
   id: 'vector',
   defaultRounds: 5,
-  round({ el, item }) {
+  round({ el, item, assist }) {
     return new Promise((resolve) => {
       el.append(...media(item));
       const R = item.R || 2;
       const P = vectorPlane(R, 320);
       const vecs = item.drag.map((d) => d.v.slice());
-      let revealed = false;
+      let revealed = false, showAnswer = false;
       const readout = h('div.readout');
       const draw = () => {
         P.clear({ unitCircle: item.unitCircle });
         (item.fixed || []).forEach((f) => P.arrow(f.v, f.color || '#9aa0b4', f.label, f.from || [0, 0]));
         if (item.derived) item.derived(vecs).forEach((f) => P.arrow(f.v, f.color || '#ff9f43', f.label, f.from || [0, 0], 2.5));
-        if (revealed && item.answer) item.answer.forEach((a) => P.arrow(a, 'rgba(61,220,151,0.75)', 'answer', [0, 0], 2));
+        if ((revealed || showAnswer) && item.answer) item.answer.forEach((a) => P.arrow(a, 'rgba(61,220,151,0.75)', 'answer', [0, 0], 2));
         item.drag.forEach((d, i) => { P.arrow(vecs[i], d.color || '#ffd479', d.label, [0, 0], 3.5); if (!revealed) P.dot(vecs[i], d.color || '#ffd479', 9); });
         if (item.readout) readout.innerHTML = item.readout(vecs);
       };
@@ -58,6 +58,9 @@ export default {
       const btn = h('button.btn.block', { style: { marginTop: '10px' } }, 'Check');
       el.append(P.el, item.readout ? readout : null, h('div.small.dim.center', 'Drag the yellow arrow tip.'), btn);
       draw();
+      if (assist && item.answer) {
+        assist.help = () => { showAnswer = true; draw(); return '<p>The green arrow shows the answer.</p>'; };
+      }
       btn.onclick = () => {
         btn.disabled = true; revealed = true; draw();
         resolve({ score: item.check(vecs), explain: item.explain });
