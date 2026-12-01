@@ -38,14 +38,14 @@ async function answerRound() {
       await page.locator('.numfield').nth(i).click();
       await keypad.getByText('5', { exact: true }).click();
     }
-    await keypad.getByText('Check').click();
+    await keypad.getByText('Check', { exact: true }).click();
     return;
   }
   const chips = page.locator('.chips .chip:not(.used)');
   const seq = page.locator('.seq');
   if (await seq.count()) {
     while (await chips.count()) await chips.first().click();
-    await stage.getByText('Check').click();
+    await stage.getByText('Check', { exact: true }).click();
     return;
   }
   const blanks = page.locator('.tk-blank');

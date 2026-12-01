@@ -16,11 +16,13 @@ export const TOPIC_FILES = [
   'lighting',
   'noise',
   'textures',
+  'tangent',
   'pipeline',
   'vertex',
   'blending',
   'colorspace',
   'post',
   'perf',
+  'insights',
   'effects',
 ];
