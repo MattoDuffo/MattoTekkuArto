@@ -355,9 +355,9 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
             tf('Normal components are always between 0 and 1.', false, 'They go from -1 to 1. That\'s why we use N * 0.5 + 0.5 to display them.'),
             tf('In the normal view, a pixel facing straight up looks green-ish.', true, 'N = (0,1,0) → colour (0.5, 1, 0.5).'),
             tf('A flat floor has the same normal everywhere.', true, 'Every point faces the same way → one constant normal.'),
-            tf('You should normalize() the normal in the fragment shader even if the vertex normals were unit length.', true, 'Blending (interpolating) unit vectors across a triangle shortens them a bit.', 2),
+            tf('You should normalize() the normal in the fragment shader even if the vertex normals were unit length.', true, 'Blending unit vectors across a triangle shortens them a bit.', 2),
             tf('The fake sphere\'s normal at the centre of the circle is (0, 0, 1).', true, 'The centre faces you directly: x = y = 0, z = 1.'),
-            tf('A bluish-purple normal-view pixel faces mostly toward the camera.', true, 'Blue = z. (0.5, 0.5, 1) is the classic "facing you" colour — the colour of a flat normal map.', 2),
+            tf('A bluish-purple normal-view pixel faces mostly toward the camera.', true, 'Blue = z. (0.5, 0.5, 1) is the classic "facing you" colour: N = (0, 0, 1) encoded with × 0.5 + 0.5.', 2),
             q('What does <code>N * 0.5 + 0.5</code> do?', ['Squashes -1..1 into 0..1 so it can be shown as colour', 'Makes the normal half as long', 'Lights the surface from the front'], 'It\'s just a range remap for display.'),
             q('In the normal view, which channel tells you "facing right vs left"?', ['Red (x)', 'Green (y)', 'Blue (z)'], 'x is right/left, shown in red.'),
             q('Why do cube faces look like flat blocks of colour in the normal view?', ['Each face has one single normal direction', 'Cubes have no normals', 'The texture is flat'], 'Flat face = one direction = one colour.'),
@@ -482,12 +482,12 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
             const a = rng.step(0, 345, level === 1 ? 45 : 15);
             const z = level === 1 ? rng.pick([0, 0.3]) : rng.step(-0.4, 0.4, 0.1);
             const L = ldir(a, z);
-            const half = level > 1;
+            const base = level > 1;
             return {
               prompt: 'Tap a point where <code>dot(N, L) = 0</code> (the terminator).',
-              sub: half ? 'This sphere uses Half-Lambert: dot * 0.5 + 0.5. So where is dot = 0?' : 'Plain Lambert lighting.',
+              sub: base ? 'This sphere adds a little base light: max(dot(N, L), 0.0) + 0.25. So where is dot = 0?' : 'Plain Lambert lighting.',
               code: lcode(L),
-              shader: half ? sph(HALF, { uniforms: { uL: L, uAlb: GREY } }) : lambert(L),
+              shader: base ? sph('float d = max(dot(N, uL), 0.0);\ncol = uAlb * (d + 0.25);', { uniforms: { uL: L, uAlb: GREY } }) : lambert(L),
               score: (u, w) => {
                 const N = sphN(u, w);
                 if (!N || N[2] < 0.12) return 0;
@@ -495,8 +495,8 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
                 return d < 0.1 ? 1 : Math.max(0, 1 - (d - 0.1) / 0.25);
               },
               reveal: terminatorRing(L),
-              explain: half
-                ? '<p>Half-Lambert maps dot = -1 → 0, dot = 0 → <b>0.5</b>, dot = 1 → 1. So the terminator is the <b>middle-grey</b> ring, not the dark edge.</p>'
+              explain: base
+                ? '<p>With the base light the dark side is a flat grey (0.25), not black. The terminator is where the lit part has just faded into that flat grey: there max(dot, 0) reaches 0 and only the base light is left.</p>'
                 : '<p>With Lambert the terminator is exactly where the lit part fades into black: N is at 90° to L there.</p>',
             };
           },
@@ -981,7 +981,7 @@ col = diffuse + specular;</pre>`,
               { text: 'Uses reflect(-L, N) or a half vector', bucket: 1 },
               { text: 'Its size is set by a shininess exponent', bucket: 1 },
               { text: 'Normally multiplied by the albedo (base colour)', bucket: 0 },
-              { text: 'White on red plastic, not red', bucket: 1, why: 'Dielectric highlights reflect the light colour, not the surface colour.' },
+              { text: 'White on red plastic, not red', bucket: 1, why: 'Plastic highlights reflect the light colour, not the surface colour.' },
               { code: 'max(dot(N, L), 0.0)', bucket: 0 },
               { code: 'pow(max(dot(N, H), 0.0), 32.0)', bucket: 1 },
               { text: 'Matte chalk is almost only this', bucket: 0 },
@@ -1442,7 +1442,7 @@ col = albedo * (amb + lightCol * d)   // diffuse: tinted by albedo
               sub: level === 3 ? 'Two lights plus ambient. Inside the brackets first!' : 'Ambient plus one light.',
               code: `float albedoR = ${f(alb)};\nfloat amb = ${f(amb)};\nfloat light1 = ${f(l1)} * ${f(d1)};  // colour.r * N·L\n` + (level === 3 ? `float light2 = ${f(l2)} * ${f(d2)};\ncol.r = albedoR * (amb + light1 + light2);` : 'col.r = albedoR * (amb + light1);'),
               answer: ans,
-              explain: `<p>Brackets: ${n(amb)} + ${n(l1 * d1)}${level === 3 ? ` + ${n(l2 * d2)}` : ''} = ${n(amb + l1 * d1 + l2 * d2)}. × albedo ${n(alb)} = <b>${n(ans)}</b>.${ans > 1 ? ' (Above 1: the screen would clip it to white unless we tonemap.)' : ''}</p>`,
+              explain: `<p>Brackets: ${n(amb)} + ${n(l1 * d1)}${level === 3 ? ` + ${n(l2 * d2)}` : ''} = ${n(amb + l1 * d1 + l2 * d2)}. × albedo ${n(alb)} = <b>${n(ans)}</b>.${ans > 1 ? ' (Above 1: the screen clips it to 1.)' : ''}</p>`,
             };
           },
         },
@@ -1602,7 +1602,7 @@ N = normalize(T * n.x + B * n.y + N * n.z);</pre>`,
               { k: 'raw', body: 'vec3 nn = texture2D(uNm, uv).xyz;', code: 'vec3 n = tex.xyz;', why: 'forgot to unpack: every normal leans toward +x +y' },
               { k: 'flipy', body: 'vec3 nn = texture2D(uNm, uv).xyz * 2.0 - 1.0;\nnn.y = -nn.y;', code: 'vec3 n = tex.xyz * 2.0 - 1.0;\nn.y = -n.y;', why: 'green flipped: lit from the mirrored side (looks like dents)' },
               { k: 'flat', body: 'vec3 nn = vec3(0.0, 0.0, 1.0);', code: 'vec3 n = vec3(0.0, 0.0, 1.0);', why: 'ignores the map: no bumps' },
-              { k: 'srgb', body: 'vec3 nn = pow(texture2D(uNm, uv).xyz, vec3(2.2)) * 2.0 - 1.0;', code: 'vec3 n = pow(tex.xyz, vec3(2.2)) * 2.0 - 1.0;', why: 'treated as sRGB: everything tilts toward −x −y and darkens' },
+              { k: 'pack', body: 'vec3 nn = texture2D(uNm, uv).xyz * 0.5 + 0.5;', code: 'vec3 n = tex.xyz * 0.5 + 0.5;', why: 'used the encode formula (× 0.5 + 0.5) instead of decoding: every normal leans toward +x +y and the bumps almost vanish' },
             ];
             const spec = (p) => ({ frag: `${p.body}\nnn = normalize(nn);\ncol = vec3(0.85, 0.75, 0.6) * (0.1 + max(dot(nn, uL), 0.0));`, uniforms: { uL: L }, textures: { uNm: 'normalmap' } });
             const wrong = level === 1 ? [pool[1], pool[3]] : rng.pickN(pool.slice(1), 3);
@@ -1625,18 +1625,18 @@ N = normalize(T * n.x + B * n.y + N * n.z);</pre>`,
         },
         {
           id: 'nm-facts', title: 'Normal map facts', engine: 'mcq', rounds: 8,
-          blurb: 'Concept checks: tangent space, sRGB, conventions.',
+          blurb: 'Concept checks: tangent space, import settings, conventions.',
           questions: [
             tf('A normal map changes the silhouette of a mesh.', false, 'It only changes lighting. The outline stays as flat as the real geometry.'),
             tf('A flat area in a tangent-space normal map is (0.5, 0.5, 1) — light blue.', true, 'Normal (0,0,1) encoded with ×0.5+0.5.'),
-            tf('Normal maps should be imported as sRGB colour textures.', false, 'They are data. sRGB decoding would bend all the normals.'),
+            tf('Normal maps should be imported with the same colour settings as a base-colour (albedo) texture.', false, 'They are data, not colours. The colour conversion applied to colour textures would turn 0.5 into ~0.22 and bend every normal — import them as "Normal map" / linear.'),
             tf('Tangent-space normal maps can be reused on different meshes and still work.', true, 'Because they\'re relative to the surface (T, B, N), not to the world.', 2),
             tf('After unpacking a normal map it\'s good practice to normalize().', true, 'Compression and filtering shorten the vectors a bit.'),
             tf('Unity and Unreal use the same green-channel convention.', false, 'Unity is OpenGL-style (Y+), Unreal is DirectX-style (Y−).', 2),
-            q('What does <code>tex * 2.0 - 1.0</code> do?', ['Converts 0..1 colours back into -1..1 vectors', 'Makes the texture brighter', 'Converts sRGB to linear'], 'It\'s the inverse of ×0.5 + 0.5.'),
+            q('What does <code>tex * 2.0 - 1.0</code> do?', ['Converts 0..1 colours back into -1..1 vectors', 'Makes the texture brighter', 'Flips the green channel'], 'It\'s the inverse of ×0.5 + 0.5.'),
             q('In tangent space, what does the blue (z) channel mean?', ['Straight out of the surface', 'Toward the world\'s sky', 'Toward the camera'], 'z is along the surface normal N.'),
             q('Which vectors rotate a tangent-space normal into world space?', ['Tangent, bitangent and normal (TBN)', 'Light and view', 'uv and position'], 'N_world = T*n.x + B*n.y + N*n.z.', { level: 2 }),
-            q('Bumps look like dents when lit from above. Fix?', ['Flip the green channel', 'Flip the blue channel', 'Make the texture sRGB'], 'The y convention is wrong.'),
+            q('Bumps look like dents when lit from above. Fix?', ['Flip the green channel', 'Flip the blue channel', 'Swap the red and blue channels'], 'The y convention is wrong.'),
             q('Why use a normal map instead of more triangles?', ['Much cheaper: one texture lookup instead of millions of vertices', 'Normal maps change the shape more accurately', 'Triangles can\'t be lit'], 'Detail for the price of a texture sample.'),
           ],
         },

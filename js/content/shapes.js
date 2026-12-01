@@ -431,23 +431,20 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
           id: 'tap-contour', title: 'Tap where d = …', engine: 'tap', rounds: 6,
           blurb: 'Read the distance map: find the edge, or a contour line.',
           gen: (rng, level) => {
-            const box = level === 3 && rng.chance(0.6);
             const c = [rng.step(0.35, 0.65, 0.05), rng.step(0.35, 0.65, 0.05)];
-            const r = rng.step(0.15, 0.3, 0.05);
-            const b = [rng.step(0.15, 0.3, 0.05), rng.step(0.15, 0.3, 0.05)];
-            const X = level === 1 ? 0 : rng.pick(level === 2 ? [0, 0.1, 0.1, -0.1, 0.2] : [0, 0.1, -0.1, 0.2]);
-            const sd = box ? (x, y) => sdBoxJS(x - c[0], y - c[1], b[0], b[1]) : (x, y) => sdCircleJS(x - c[0], y - c[1], r);
-            const frag = box ? 'col = sdfVis(sdBox(uv - uC, uB));' : 'col = sdfVis(sdCircle(uv - uC, uR));';
+            const r = level === 3 ? rng.step(0.2, 0.3, 0.05) : rng.step(0.15, 0.3, 0.05);
+            const X = level === 1 ? 0 : rng.pick(level === 2 ? [0, 0.1, 0.1, -0.1, 0.2] : [0.1, -0.1, 0.2, -0.2, 0.3]);
+            const sd = (x, y) => sdCircleJS(x - c[0], y - c[1], r);
             const tp = contourPoint(sd, c, X) || contourPoint(sd, c, 0);
             const Xa = contourPoint(sd, c, X) ? X : 0;
             return {
               prompt: `Tap a spot where <b>d = ${n(Xa)}</b>.`,
               sub: 'Blue = inside (negative), orange = outside (positive), white = 0, dark lines every 0.1.',
-              code: box ? `float d = sdBox(uv - c, b);` : `float d = sdCircle(uv - c, r);`,
-              shader: S(frag, { uC: c, uR: r, uB: b }),
+              code: `float d = sdCircle(uv - c, r);`,
+              shader: S('col = sdfVis(sdCircle(uv - uC, uR));', { uC: c, uR: r }),
               score: (u, v) => { const e = Math.abs(sd(u, v) - Xa); return e < 0.025 ? 1 : Math.max(0, 1 - (e - 0.025) / 0.05); },
               reveal: [tp],
-              explain: `<p>${Xa === 0 ? 'd = 0 is the white line: the edge of the shape.' : Xa > 0 ? `Positive = outside. Count ${Math.round(Xa * 10)} dark line(s) <b>outward</b> from the white edge.` : 'Negative = inside. One dark line <b>inward</b> from the white edge is −0.1.'} Any point on that whole line is correct — the green marker is just one of them.</p>`,
+              explain: `<p>${Xa === 0 ? 'd = 0 is the white line: the edge of the shape.' : Xa > 0 ? `Positive = outside. Count ${Math.round(Xa * 10)} dark line(s) <b>outward</b> from the white edge.` : `Negative = inside. Count ${Math.round(-Xa * 10)} dark line(s) <b>inward</b> from the white edge.`} Any point on that whole line is correct — the green marker is just one of them.</p>`,
             };
           },
         },
@@ -769,22 +766,21 @@ float r2 = abs(r1) - 0.015; // outline OF the ring → 2 thin rings</pre>
           gen: (rng, level) => {
             const W = 6;
             const c0 = safePaint(rng, () => {
-              const box = level === 3 && rng.chance(0.5);
+              const inv = level === 3 && rng.chance(0.5);
               const R = rng.pick([0.2, 0.25, 0.3, 0.35]);
               const T = rng.pick([0.06, 0.08, 0.1]);
-              const b = rng.pick([0.2, 0.25, 0.3]);
-              const sd = box ? (u, v) => sdBoxJS(u - 0.5, v - 0.5, b, b) : (u, v) => Math.hypot(u - 0.5, v - 0.5) - R;
+              const sd = (u, v) => Math.hypot(u - 0.5, v - 0.5) - R;
               return {
-                val: (u, v) => Math.abs(sd(u, v)) - T, box,
-                code: box ? `float d = sdBox(uv - 0.5, vec2(${f(b)}));\nif (abs(d) < ${f(T, 2)}) col = vec3(1.0);` : `float d = length(uv - vec2(0.5)) - ${f(R, 2)};\nif (abs(d) < ${f(T, 2)}) col = vec3(1.0);`,
-                note: box ? `The box spans ${N(0.5 - b)}..${N(0.5 + b)}; white within ${N(T)} of that border (inside or outside).` : `White where the distance from the centre is between ${N(R - T)} and ${N(R + T)}.`,
+                val: (u, v) => (inv ? -1 : 1) * (Math.abs(sd(u, v)) - T), inv,
+                code: `float d = length(uv - vec2(0.5)) - ${f(R, 2)};\nif (abs(d) ${inv ? '>' : '<'} ${f(T, 2)}) col = vec3(1.0);`,
+                note: inv ? `The test is <b>&gt;</b>: white everywhere EXCEPT where the distance from the centre is between ${N(R - T)} and ${N(R + T)}.` : `White where the distance from the centre is between ${N(R - T)} and ${N(R + T)}.`,
               };
             }, W, W, 0.02);
             return {
               prompt: 'Paint what this shader outputs:',
               code: c0.code, w: W, h: W, palette: BW, showUV: level < 3,
               solve: (u, v) => +(c0.val(u, v) < 0),
-              explain: `<p>${c0.note}</p><p>abs(d) &lt; t ⇔ "closer than t to the edge".</p>`,
+              explain: `<p>${c0.note}</p><p>abs(d) &lt; t ⇔ "closer than t to the edge"${c0.inv ? ', so abs(d) &gt; t is everything further away' : ''}.</p>`,
             };
           },
         },

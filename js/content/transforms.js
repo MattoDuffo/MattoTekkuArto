@@ -769,7 +769,7 @@ col = texture2D(uTex, p).rgb;</pre>
             tf('Subtracting the pivot can go anywhere in the code.', false, 'It must come before the rotate/scale, and the add-back after.'),
             tf('Two rotations around the same pivot can be swapped.', true, 'In 2D, rotations add: 30° + 45° = 45° + 30°.'),
             tf('A mirror (p.x *= -1.0) and a rotation can always be swapped.', false, 'Mirroring reverses the direction of rotation, so order matters.', 3),
-            tf('In matrix maths, A * B * p applies B first.', true, 'The matrix closest to p acts first.', 3),
+            tf('The last transform line in the code is the first thing that happens to the picture.', true, 'Read bottom-up: the picture undoes the steps in reverse order (socks and shoes).', 3),
             q('Which order spins the F around the centre?', ['p -= 0.5; rotate; p += 0.5;', 'rotate; p -= 0.5; p += 0.5;', 'p -= 0.5; p += 0.5; rotate;'], 'Pin in, spin, pin out. The other two rotate around the corner.'),
             q('"Socks then shoes" explains…', ['why the picture does the steps in reverse order', 'why rot() uses radians', 'why uv starts at 0'], 'Undoing (inverting) a sequence reverses its order.', { level: 2 }),
           ],
@@ -886,7 +886,7 @@ col = texture2D(uTex, p).rgb;</pre>
             const M = it.M, tgt = [[M[0], M[1]], [M[2], M[3]]];
             return {
               prompt: `Build a matrix that makes the F <b>${it.name}</b>.`,
-              sub: 'Put the pink arrow where (1,0) should land and the green one where (0,1) should land. (Here the matrix moves the shape directly, like in a vertex shader.)',
+              sub: 'Put the pink arrow where (1,0) should land and the green one where (0,1) should land. (Here the matrix moves the shape itself, exactly as the arrows show — we are not transforming the coordinates this time.)',
               R: 2.5,
               drag: [{ v: [1, 0], color: '#ff7ab2', label: 'x→', snap: 0.25 }, { v: [0, 1], color: '#3ddc97', label: 'y→', snap: 0.25 }],
               readout: (vs) => `mat2(${vs[0].map((x) => f(x, 2)).join(', ')}, ${vs[1].map((x) => f(x, 2)).join(', ')})`,
