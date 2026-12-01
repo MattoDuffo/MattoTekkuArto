@@ -274,7 +274,7 @@ for (int i = 0; i < 5; i++) {
             q('You want ~20% of tiles to have a flower. Which test?', ['step(0.8, hash(id))', 'step(0.2, hash(id))', 'hash(id) * 0.2', 'fract(id * 0.2)'], 'hash is roughly uniform in 0..1, so it\'s ≥ 0.8 about 20% of the time.'),
             q('Why does <code>hash()</code> multiply by a huge number before <code>fract()</code>?', ['To make tiny input changes jump wildly in the output', 'To make the output bigger than 1', 'To make it smoother', 'GLSL requires it'], 'The huge factor amplifies small differences; fract keeps only the chaotic decimals.'),
             q('Two different random values for the same cell are best made by…', ['hash(id) and hash(id + 7.0)', 'hash(id) twice', 'hash(id) and hash(id) * 2.0', 'random(id)'], 'Different inputs give unrelated outputs. hash(id)*2 is not independent — it\'s just the same value scaled.', { level: 2 }),
-            tf('A hash on the GPU can give slightly different results on different hardware.', true, 'The sin-based hash depends on float precision; that\'s why some engines prefer integer hashes or a noise texture.', 3),
+            tf('A hash on the GPU can give slightly different results on different hardware.', true, 'The sin-based hash multiplies by a huge number, so tiny rounding differences between GPUs get blown up into different decimals. That\'s why some engines prefer integer hashes or a noise texture.', 3),
           ],
         },
       ],
@@ -350,16 +350,16 @@ col = vec3(vnoise(uv * 6.0));`,
               { name: 'Linear blending', m: 1 },
               { name: 'Smooth fade blending', m: 2 },
             ];
-            const extra = [{ name: 'White noise (per pixel)', white: true }, { name: 'Gradient noise', grad: true }];
-            const pool = level === 1 ? kinds : level === 2 ? [...kinds, extra[0]] : [...kinds, ...extra];
+            const extra = [{ name: 'White noise (per pixel)', white: true }];
+            const pool = level === 1 ? kinds : [...kinds, ...extra];
             const ans = rng.pick(level === 3 ? pool : kinds);
             const opts = distinct(rng, ans, () => rng.pick(pool), Math.min(4, pool.length), (x) => x.name);
-            const frag = ans.white ? `col = vec3(hash(floor(uv * 150.0) + ${f(s)}));` : ans.grad ? `col = vec3(gnoise(uv * ${f(k)} + ${f(s)}));` : `col = vec3(vnM(uv * ${f(k)} + ${f(s)}, ${f(ans.m)}));`;
+            const frag = ans.white ? `col = vec3(hash(floor(uv * 150.0) + ${f(s)}));` : `col = vec3(vnM(uv * ${f(k)} + ${f(s)}, ${f(ans.m)}));`;
             return {
               prompt: 'How were the random values blended here?',
               shader: { defs: VN_MODE, frag },
               options: opts.map((o) => o.name),
-              explain: '<p><b>Blocky</b>: flat squares. <b>Linear</b>: smooth-ish but with sharp creases and diamond/star shapes along the grid. <b>Smooth fade</b>: soft blobs, no creases. <b>Gradient noise</b> looks softer still and less grid-aligned.</p>',
+              explain: '<p><b>Blocky</b>: flat squares. <b>Linear</b>: smooth-ish but with sharp creases and diamond/star shapes along the grid. <b>Smooth fade</b>: soft blobs, no creases. <b>White noise</b>: a different random value for every pixel, no blending at all.</p>',
             };
           },
         },
@@ -447,12 +447,12 @@ col = vec3(vnoise(uv * 6.0));`,
             q('Where does value noise store its random values?', ['On the integer grid points (cell corners)', 'On every pixel', 'In a texture', 'At the cell centres only'], 'Each grid point gets hash(point). Everything in between is blended.'),
             q('Why use <code>t*t*(3-2t)</code> instead of plain t for blending?', ['Its slope is zero at 0 and 1, so cells join without creases', 'It is cheaper', 'It makes values brighter', 'It makes the noise random'], 'Linear blending has a slope jump at each grid point → visible creases.'),
             q('How many hash() calls does one 2D value-noise lookup need?', ['4', '1', '2', '9'], 'One per cell corner: (0,0), (1,0), (0,1), (1,1).'),
-            q('Blending 4 corner values with x then y is called…', ['Bilinear interpolation', 'Bicubic hashing', 'Mipmapping', 'Dithering'], 'Same as what a texture sampler does between 4 texels.'),
+            q('Blending 4 corner values with x then y is called…', ['Bilinear blending', 'Hashing', 'Tiling', 'White noise'], 'Two blends along x, one along y — the same thing a texture does between 4 texels.'),
             tf('Value noise returns 0..1 because it blends values that are all in 0..1.', true, 'A mix of numbers in 0..1 always stays in 0..1.'),
             tf('In value noise, bright and dark spots tend to sit on grid points.', true, 'The extremes are the random corner values themselves, so features line up with the grid a bit.', 2),
             tf('<code>smoothstep(0.0, 1.0, t)</code> equals <code>t*t*(3.0-2.0*t)</code> for t in 0..1.', true, 'Yes — smoothstep IS that cubic, after clamping and remapping t.', 2),
             tf('Value noise changes every frame unless you add uTime.', false, 'It\'s built from a hash, so it\'s fixed. Add time to the input to animate it.'),
-            q('In Unity Shader Graph, which node is basically value noise?', ['Simple Noise', 'Voronoi', 'Gradient Noise', 'Checkerboard'], 'Simple Noise = value noise (with a few octaves). Gradient Noise = Perlin-style.', { level: 2 }),
+            q('In Unity Shader Graph, which node is basically value noise?', ['Simple Noise', 'Polar Coordinates', 'Checkerboard', 'Rectangle'], 'Simple Noise = random values on grid corners, blended smoothly — value noise.', { level: 2 }),
             q('What is <code>fract(p)</code> used for in noise code?', ['Position inside the current cell (0..1)', 'Which cell we\'re in', 'The random value', 'The fade curve'], 'floor(p) = cell id, fract(p) = local position.'),
           ],
         },
@@ -585,14 +585,14 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
           questions: [
             q('What does gradient noise store at each grid point?', ['A random direction (unit vector)', 'A random brightness', 'A random colour', 'Nothing'], 'A random gradient — "which way is uphill".'),
             q('How is one corner\'s contribution computed?', ['dot(gradient, p - corner)', 'hash(corner)', 'length(p - corner)', 'gradient * hash(p)'], 'A dot product: how far the pixel is along the arrow.'),
-            q('Why does gradient noise look less blocky than value noise?', ['Its value is 0 at every grid point, so features form between them in any direction', 'It uses more octaves', 'It uses a texture', 'It doesn\'t use a grid at all'], 'Extremes no longer sit on grid points → less grid alignment.'),
+            q('Why does gradient noise look less blocky than value noise?', ['Its value is 0 at every grid point, so features form between them in any direction', 'It blends with straight lines instead of the fade curve', 'It uses a texture', 'It doesn\'t use a grid at all'], 'Extremes no longer sit on grid points → less grid alignment.'),
             tf('Gradient noise still uses the smooth fade to blend the 4 corners.', true, 'Same u = f*f*(3-2f) blend as value noise — only the corner values differ.'),
             tf('Raw gradient noise is always between 0 and 1.', false, 'It\'s centred on 0 (roughly −0.7..0.7 in 2D). We remap it, e.g. 0.5 + 0.7*n.'),
             tf('A pixel exactly on a grid point gets raw gradient noise = 0.', true, 'offset = 0 → dot(g, 0) = 0.'),
             q('Perlin noise was invented for which film?', ['Tron (1982)', 'Toy Story (1995)', 'Star Wars (1977)', 'Avatar (2009)'], 'Ken Perlin made it after working on Tron, to get rid of the "machine-like" look of CG; he later won a technical Oscar for it.', { level: 2 }),
             q('A corner gradient is (1, 0). Where is its ramp brightest?', ['To the right of the corner', 'Above the corner', 'At the corner', 'To the left'], 'dot((1,0), offset) = offset.x → grows to the right.'),
-            tf('Simplex noise is a variant of gradient noise on a triangular grid.', true, 'Fewer corners per cell (3 in 2D) → cheaper and fewer directional artifacts.', 3),
-            q('Unreal\'s Noise node "Gradient" function and Unity\'s "Gradient Noise" node are…', ['Perlin-style gradient noise', 'Voronoi', 'White noise', 'Texture lookups'], 'Both implement gradient noise variants.', { level: 2 }),
+            tf('Each grid point\'s random arrow can be made from one hash: angle = hash(i) * TAU.', true, 'Then g = vec2(cos(angle), sin(angle)) — a unit arrow pointing in a random direction.', 3),
+            q('Unreal\'s Noise node "Gradient" function and Unity\'s "Gradient Noise" node are…', ['Perlin-style gradient noise', 'Value noise', 'White noise', 'Texture lookups'], 'Both implement gradient noise variants.', { level: 2 }),
           ],
         },
       ],

@@ -24,6 +24,9 @@ down more than usual**, with more explanation and more time on first contact. So
 * **Endless content**: prefer procedural `gen(rng, level)` over fixed question banks, so the
   learner can practise for hours without repeats. Fixed `questions: [...]` banks are fine for
   conceptual true/false etc. (aim for 10+ questions per bank).
+* **Only test what has been taught.** A game may only rely on ideas explained in its own concept's lesson or
+  an earlier one on the path — a passing mention ("…called uniforms") doesn't count. Run
+  `node tools/audit-order.mjs` to catch slips (it's heuristic: check its flags by reading the lessons).
 * Sessions should take **2–5 minutes**: mcq ≈ 8 rounds, slider/order/paint ≈ 3–4 rounds.
 
 ## Topic shape

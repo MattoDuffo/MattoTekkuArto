@@ -146,7 +146,7 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
                   sub: 'Shortcut: pretend γ = 2, so encoding = square root.',
                   code: `float srgb = pow(${f(lin)}, 1.0 / 2.0); // ≈ sqrt`,
                   answer: s,
-                  explain: `<p>sqrt(${n(lin)}) = <b>${n(s)}</b>. (With the real γ 2.2: ${enc(lin).toFixed(3)}.) Small linear values get <b>big</b> stored numbers — darks get more precision.</p>`,
+                  explain: `<p>sqrt(${n(lin)}) = <b>${n(s)}</b>. (With the real γ 2.2: ${enc(lin).toFixed(3)}.) Small linear values get <b>big</b> stored numbers — darks get more of the 256 levels.</p>`,
                 };
               }
               return {
@@ -214,7 +214,7 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
           blurb: 'Quick checks on why gamma exists.',
           questions: [
             tf('Human eyes notice brightness changes in dark tones more than in bright tones.', true, 'That\'s why gamma encoding spends more levels on darks.'),
-            tf('Gamma encoding exists mainly to make images look more colourful.', false, 'It exists to spend the limited bits where our eyes need precision (darks).'),
+            tf('Gamma encoding exists mainly to make images look more colourful.', false, 'It exists to spend the limited levels where our eyes notice differences most (darks).'),
             tf('sRGB value 0.5 emits about half the light of 1.0.', false, 'pow(0.5, 2.2) ≈ 0.22 — about a fifth.'),
             tf('Encoding linear → sRGB is roughly pow(x, 1/2.2).', true, 'And decoding is pow(x, 2.2).'),
             tf('Storing linear light in 8 bits causes banding in dark areas.', true, 'Too few levels are left for the darks.'),
@@ -222,7 +222,7 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
             tf('Real sRGB has a tiny straight-line section near black, but pow 2.2 is a close approximation.', true, 'The exact sRGB curve is piecewise; pow 2.2 is the common shortcut.', 2),
             q('What does a colour picker\'s 0..1 value usually represent?', ['A gamma-encoded (sRGB) value', 'Linear light energy', 'A percentage of the light'], 'Colour pickers and hex codes are sRGB.'),
             q('Which space is right for adding two lights together?', ['Linear', 'sRGB / gamma', 'It doesn\'t matter'], 'Light energy adds linearly.'),
-            q('Why is 1.0 / 2.2 used in pow when writing to the screen?', ['To encode linear results into sRGB for the display', 'To brighten the image for style', 'To convert to HDR'], 'Encode at the end of the pipeline.'),
+            q('Why is 1.0 / 2.2 used in pow when writing to the screen?', ['To encode linear results into sRGB for the display', 'To brighten the image for style', 'To make the image sharper'], 'Encode at the end of the pipeline.'),
             q('An 8-bit channel has how many levels?', ['256', '100', '1024'], '2⁸ = 256.'),
           ],
         },
@@ -359,7 +359,7 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
             tf('Shader Graph colour properties are already converted to linear for your maths (in a linear project).', true, 'The engine handles it.', 2),
             tf('sRGB 0.5 and linear 0.5 are the same brightness on screen.', false, 'Linear 0.5 must be encoded to ≈ 0.73 sRGB; it\'s much brighter than sRGB 0.5.'),
             q('Correct order in a shader?', ['Decode inputs → maths → encode output', 'Encode inputs → maths → decode output', 'Maths → decode → encode'], 'Translate in, work, translate out.'),
-            q('A gradient between two bright colours has a dark band in the middle. Likely cause?', ['It was blended on sRGB values', 'It was blended in linear', 'The texture is HDR'], 'Gamma-space blending darkens midpoints.'),
+            q('A gradient between two bright colours has a dark band in the middle. Likely cause?', ['It was blended on sRGB values', 'It was blended in linear', 'The texture is too small'], 'Gamma-space blending darkens midpoints.'),
             q('Without any encode at the end, a linear-lit sphere looks…', ['Too dark and harsh in the falloff', 'Washed out', 'Exactly right'], 'The display treats the linear numbers as sRGB and darkens them.'),
             q('Where do you switch Unity to the linear workflow?', ['Player Settings → Color Space', 'Texture import → Wrap mode', 'Camera → Clear flags'], 'Project Settings → Player → Other Settings → Color Space.', { level: 2 }),
             q('Linear 0.5 encoded to sRGB is about…', ['0.73', '0.22', '0.5'], 'pow(0.5, 1/2.2) ≈ 0.73.', { level: 2 }),
@@ -428,7 +428,7 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
               { text: 'Photo used as a billboard poster', bucket: 0 },
               { text: 'Height / displacement map', bucket: 1 },
               { text: 'Packed ORM mask (occlusion, roughness, metallic)', bucket: 1, why: 'Channel-packed data is always linear.' },
-              { text: 'Flow map (uv offsets in R and G)', bucket: 1 },
+              { text: 'Distortion texture (uv offsets in R and G)', bucket: 1 },
               { text: 'Noise texture used to distort uv', bucket: 1 },
               { text: 'Dissolve mask (thresholded with step)', bucket: 1, why: 'The threshold maths needs the painted numbers unchanged.' },
               { text: 'Hand-painted diffuse for a stylised prop', bucket: 0 },
@@ -444,7 +444,7 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
           questions: [
             q('A normal-mapped wall looks dim and lit from the wrong side, everywhere.', ['The normal map is flagged sRGB', 'The albedo is flagged sRGB', 'The light is too weak'], 'sRGB decoding pulls 0.5 down to ~0.22, tilting every normal.'),
             q('Your dissolve effect: at slider 0.5 only a small part has dissolved; it speeds up at the end.', ['The mask texture is flagged sRGB', 'The mask is too small', 'The shader uses step'], 'Decoded values are lower (pow 2.2), so the threshold crosses them late.'),
-            q('A character\'s albedo looks pale and washed-out in a linear project.', ['The colour texture has sRGB unticked', 'The normal map is sRGB', 'The light is HDR'], 'Without decoding, the encoded numbers are treated as linear → too bright.'),
+            q('A character\'s albedo looks pale and washed-out in a linear project.', ['The colour texture has sRGB unticked', 'The normal map is sRGB', 'The light is too dim'], 'Without decoding, the encoded numbers are treated as linear → too bright.'),
             q('Metal parts look shinier than in Substance Painter.', ['The roughness map is flagged sRGB', 'The albedo is linear', 'Too many lights'], 'Decoding makes roughness values lower → smoother → shinier.', { level: 2 }),
             q('What does the sRGB flag change when the shader samples a texture?', ['The GPU decodes the value to linear first', 'The texture gets compressed more', 'The texture is flipped'], 'It\'s a hardware sRGB → linear conversion per sample.'),
             q('Is sampling an sRGB texture slower?', ['No — the conversion is free in hardware', 'Yes, about 2×', 'Only on mobile'], 'GPUs do it in the texture unit.', { level: 2 }),

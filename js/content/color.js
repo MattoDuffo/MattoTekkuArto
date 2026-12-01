@@ -62,7 +62,7 @@ const GREY_METHODS = [
   { code: 'col = vec3(c.r);', name: 'red only', lvl: 1, why: 'Only the red channel: the red bar is white, green and blue bars are black.' },
   { code: 'col = vec3(c.b);', name: 'blue only', lvl: 2, why: 'Only the blue channel: just the blue bar is white.' },
   { code: 'col = vec3(c.g);', name: 'green only', lvl: 2, why: 'Only the green channel: just the green bar is white.' },
-  { code: 'col = vec3(max(c.r, max(c.g, c.b)));', name: 'max', lvl: 3, why: 'Max channel (the V of HSV): every pure bar becomes full white.' },
+  { code: 'col = vec3(1.0 - c.g);', name: 'inverted green', lvl: 3, why: 'Inverted green channel (1 − c.g): the green bar turns black, the red and blue bars white, and the photo looks like a negative.' },
 ];
 
 // colour operations applied to the photo
@@ -447,7 +447,7 @@ c.b  // 0.2   (same as c.z)</pre>
             else if (k === 'add') { const a = randCol(rng, [0, 0.2, 0.4, 0.5]); const b = randCol(rng, [0, 0.1, 0.3, 0.5]); code = `${vc(a, 1)} + ${vc(b, 1)}`; res = G.add(a, b); ex = 'Add matching channels.'; }
             else if (k === 'mixed') { const a = randCol(rng, [0.2, 0.4, 0.6, 0.8]); const s = 0.5; const b = randCol(rng, [0, 0.1, 0.2]); code = `${vc(a, 1)} * ${f(s)} + ${vc(b, 1)}`; res = G.add(G.mul(a, s), b); ex = 'Multiply first, then add (normal maths order).'; }
             else if (k === 'invertMul') { const m = randCol(rng, [0, 0.5, 1]); code = `(1.0 - ${vc(A, 1)}) * ${vc(m, 1)}`; res = G.mul(G.sub(1, A), m); ex = 'Bracket first (invert), then multiply per channel.'; }
-            else { const a = randCol(rng, [0, 0.2, 0.4, 0.6, 0.8, 1]); const b = randCol(rng, [0, 0.2, 0.4, 0.6, 0.8, 1]); code = `(${vc(a, 1)} + ${vc(b, 1)}) * 0.5`; res = G.mul(G.add(a, b), 0.5); ex = 'Adding then halving = the average of the two colours (a 50/50 mix).'; }
+            else { const a = randCol(rng, [0, 0.2, 0.4, 0.6, 0.8, 1]); const b = randCol(rng, [0, 0.2, 0.4, 0.6, 0.8, 1]); code = `(${vc(a, 1)} + ${vc(b, 1)}) * 0.5`; res = G.mul(G.add(a, b), 0.5); ex = 'Adding then halving = the average of the two colours (a 50/50 blend).'; }
             res = round3(res);
             return { prompt: 'What is the result?', code, answer: res, wrap: 'vec3', labels: ['r', 'g', 'b'], explain: `<p>${ex} Result: <code>${vc(res)}</code>.</p>` };
           },
@@ -659,9 +659,9 @@ saturate(x)          // HLSL / Unreal / Unity – same thing</pre>
             tf('Multiplying a colour by 3 always keeps its hue.', false, 'Only until a channel passes 1.0 — then clipping changes the ratios (orange → yellow).'),
             q('<code>clamp(1.7, 0.0, 1.0)</code> = ?', ['1.0', '0.7', '1.7', '0.0'], 'Above the max → the max.'),
             q('<code>clamp(-0.3, 0.0, 1.0)</code> = ?', ['0.0', '0.3', '-0.3', '1.0'], 'Below the min → the min.'),
-            q('Why use <code>max(dot(N, L), 0.0)</code> in lighting?', ['The dark side gives negative values that would subtract light', 'To make it faster', 'dot() can\'t return 0'], 'Negative "light" added to other lights would darken them.', { level: 2 }),
+            q('What does the right half of <code>col = vec3(uv.x * 2.0);</code> look like?', ['Flat white', 'A gradient from grey to white', 'Black'], 'From uv.x = 0.5 on, uv.x × 2 is 1 or more, so every pixel there clips to white.', { level: 2 }),
             q('<code>mix(a, b, t)</code> with t = 1.5 gives…', ['A value past b (overshoot)', 'Exactly b', 'An error'], 'mix doesn\'t clamp t. saturate(t) first if it can leave 0..1.', { level: 2 }),
-            q('What is an HDR render target for?', ['Storing colours above 1.0 (for bloom, tone mapping)', 'Making textures smaller', 'Storing negative uv'], 'Float targets keep the "really bright" information instead of clipping.', { level: 2 }),
+            q('What does HDR rendering do differently?', ['Keeps colour values above 1.0 instead of clipping them', 'Makes textures smaller', 'Stores negative uv'], 'HDR keeps the "really bright" information in float buffers, and only squeezes it back into 0..1 at the very end.', { level: 2 }),
             q('Which is cheaper on most GPUs?', [{ code: 'saturate(x)' }, { code: 'clamp(x, 0.1, 0.9)' }], 'saturate (0..1) is often a free modifier on the previous instruction.', { level: 3 }),
             tf('<code>saturate(a * 2.0) * 0.5</code> always equals <code>a</code>.', false, 'Only if a ≤ 0.5. For a = 0.8: saturate(1.6) = 1 → 0.5, not 0.8. Clamping loses information.', 3),
           ],
@@ -797,9 +797,9 @@ col = mix(vec3(l), c, saturation); // 0 = grey, 1 = original</pre>
                 prompt: 'Make the target greyscale image:',
                 sub: 'Wrong types show a compile error — read it!',
                 template: 'vec3 c = texture2D(uTex, uv).rgb;\nfloat l = [[0]](c, vec3(0.2126, 0.7152, 0.0722));\ncol = [[1]];',
-                slots: [{ options: ['dot', 'cross', 'max', 'mix'], answer: 'dot' }, { options: ['vec3(l)', 'l', 'c', 'vec3(c.r)'], answer: 'vec3(l)' }],
+                slots: [{ options: ['mix', 'dot', 'clamp', 'vec3'], answer: 'dot' }, { options: ['vec3(l)', 'l', 'c', 'vec3(c.r)'], answer: 'vec3(l)' }],
                 build: (vals) => ({ frag: `vec3 c = texture2D(uTex, uv).rgb;\nfloat l = ${vals[0]}(c, vec3(0.2126, 0.7152, 0.0722));\ncol = ${vals[1]};`, textures: { uTex: 'photo' } }),
-                explain: '<p><code>dot</code> gives one float (the weighted sum). <code>cross</code> and <code>max</code> give a vec3, so they can\'t go into a float. Then <code>vec3(l)</code> copies the grey into r, g and b.</p>',
+                explain: '<p><code>dot</code> gives one float (the weighted sum). <code>mix</code> and <code>clamp</code> need three inputs, and <code>vec3(…)</code> would build a colour, which can\'t go into a float. Then <code>vec3(l)</code> copies the grey into r, g and b.</p>',
               };
             }
             const s = rng.pick(['0.0', '0.5', '1.0', 'uv.x']);

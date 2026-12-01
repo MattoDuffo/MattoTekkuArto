@@ -778,7 +778,7 @@ float pie = step(t, fill);</pre>`,
               return { prompt: 'What is <code>t</code>?', code: `${pre}\nfloat t = atan(p.y, p.x) / TAU + 0.5;`, answer: t, explain: `<p>p = (${N(p[0])}, ${N(p[1])}) points at ${real}°. In turns: ${real} / 360 = ${n(real / 360, 3)}, + 0.5 = <b>${n(t, 3)}</b>.</p>` };
             }
             return {
-              prompt: 'What is the angle in <b>degrees</b>?', code: `${pre}\nfloat a = degrees(atan(p.y, p.x));`,
+              prompt: 'What is the angle in <b>degrees</b>?', code: `${pre}\nfloat a = atan(p.y, p.x); // radians — answer in degrees`,
               sub: '0° = right, counter-clockwise is positive, range −180..180.',
               answer: real, tolerance: 0.6,
               explain: `<p>p = (${N(p[0])}, ${N(p[1])}) points ${dirName(real)} → <b>${real}°</b>. ${real < 0 ? 'Below the x axis angles are negative.' : ''}${Math.abs(real) === 180 ? ' Straight left is the seam: atan returns +180°.' : ''}</p>`,
@@ -901,7 +901,7 @@ float d = sdBox(p - vec2(0.25, 0.0), vec2(len, 0.03));</pre>`,
             if (level === 3) params.push({ name: 's', label: 'dot size', min: 0.01, max: 0.11, step: 0.02, target: s });
             return {
               prompt: level === 1 ? 'Match the number of dots.' : 'Match the count and the layout.',
-              sub: 'Grid lines every 0.1, centre at the bright cross.',
+              sub: 'Grid lines every 0.1, centre where the two bright lines meet.',
               params,
               build: (p) => S('vec2 q = radRep(uv - 0.5, uN);\nfloat d = length(q - vec2(uR, 0.0)) - uS;\ncol = mix(bgCol(uv), vec3(1.0, 0.72, 0.3), 1.0 - smoothstep(-0.004, 0.004, d));', { uN: p.n, uR: p.r ?? 0.3, uS: p.s ?? 0.06 }),
               code: (p) => `vec2 q = radRep(uv - 0.5, ${f(p.n)});\nfloat d = length(q - vec2(${f(p.r ?? 0.3, 2)}, 0.0)) - ${f(p.s ?? 0.06, 2)};`,

@@ -221,7 +221,7 @@ x * 2.0 - 1.0   // 0..1 → -1..1</pre>
               params: [{ name: 't', label: 't', min: 0, max: 1, step: 0.01, target: tt }],
               build: (p) => ({ frag: `col = mix(uA, uB, uT);${strip ? '\nif (uv.y < 0.18) col = mix(uA, uB, uv.x);' : ''}`, uniforms: { uA: A, uB: B, uT: p.t } }),
               code: (p) => `col = mix(${v(A, 2)}, ${v(B, 2)}, ${f(p.t, 2)});\n// = ${v(G.mix(A, B, p.t), 2)}`,
-              explain: `<p>t = ${n(tt)}: the target sits ${n(Math.round(tt * 100))}% of the way from ${an} to ${bn}. Each channel moves the same fraction of its own distance.</p>`,
+              explain: `<p>t = ${n(tt)}: the target sits ${n(Math.round(tt * 100))}% of the way from ${an} to ${bn}. Each channel moves the same fraction of the way from its start value to its end value.</p>`,
             };
           },
         },
@@ -496,7 +496,7 @@ x * 2.0 - 1.0</pre>
             q('Map <b>0..1 → −0.5..0.5</b>', [{ code: 'x - 0.5' }, { code: 'x * 0.5' }, { code: 'x + 0.5' }, { code: 'x * 2.0 - 0.5' }], 'Same width (1), just shift down by 0.5.'),
             q('Map <b>0.25..0.75 → 0..1</b>', [{ code: '(x - 0.25) * 2.0' }, { code: 'x * 2.0 - 0.25' }, { code: '(x - 0.25) * 0.5' }, { code: '(x - 0.75) * 2.0' }], 'Subtract the start (0.25), divide by the width (0.5) = multiply by 2.', { level: 2 }),
             q('Map <b>0..255 → 0..1</b> (8-bit colour)', [{ code: 'x / 255.0' }, { code: 'x * 255.0' }, { code: 'x - 255.0' }, { code: '255.0 / x' }], 'Divide by the top of the input range.'),
-            q('Map <b>−1..1 → 0.5..1</b> (a soft "half-lambert"-style lift)', [{ code: 'x * 0.25 + 0.75' }, { code: 'x * 0.5 + 0.5' }, { code: 'x * 0.5 + 1.0' }, { code: 'x * 0.25 + 0.5' }], 'Output width 0.5 over input width 2 → scale 0.25. Centre 0 must land at 0.75.', { level: 3 }),
+            q('Map <b>−1..1 → 0.5..1</b> (a soft lift that never goes fully dark)', [{ code: 'x * 0.25 + 0.75' }, { code: 'x * 0.5 + 0.5' }, { code: 'x * 0.5 + 1.0' }, { code: 'x * 0.25 + 0.5' }], 'Output width 0.5 over input width 2 → scale 0.25. Centre 0 must land at 0.75.', { level: 3 }),
             q('Map <b>0..1 → 2..4</b>', [{ code: '2.0 + x * 2.0' }, { code: 'x * 4.0' }, { code: '2.0 + x * 4.0' }, { code: 'x * 2.0' }], 'Start at 2, width 2.', { level: 2 }),
             q('Map <b>−1..1 → 1..0</b> (reversed and squeezed)', [{ code: '0.5 - x * 0.5' }, { code: 'x * 0.5 + 0.5' }, { code: '1.0 - x' }, { code: '-x * 0.5' }], 'At −1 → 1, at 1 → 0: scale −0.5, centre 0.5.', { level: 3 }),
             q('Which equals <code>remap(x, a, b, c, d)</code>?', [{ code: 'mix(c, d, (x - a) / (b - a))' }, { code: 'mix(a, b, (x - c) / (d - c))' }, { code: 'mix(c, d, x)' }, { code: '(x - a) / (d - c)' }], 'Inverse lerp in the input range a..b, then lerp into c..d.', { level: 2 }),
@@ -511,7 +511,7 @@ x * 2.0 - 1.0</pre>
             { prompt: 'Order the lines to draw a circle in centred coordinates:', items: [{ code: 'vec2 p = uv * 2.0 - 1.0;' }, { code: 'float d = length(p);' }, { code: 'float m = 1.0 - step(0.5, d);' }, { code: 'col = vec3(m);' }], explain: 'Remap uv to −1..1, measure distance from the origin, shape it into a mask, output.' },
             { prompt: 'Order the lines to show a sine wave as brightness:', items: [{ code: 'float s = sin(uv.x * TAU * 3.0);' }, { code: 'float b = s * 0.5 + 0.5;' }, { code: 'col = vec3(b);' }], explain: 'sin is −1..1 → remap to 0..1 → display.' },
             { prompt: 'Order the steps of "-1..1 → 0..1":', items: ['Start with x in −1..1', 'Multiply by 0.5 → −0.5..0.5', 'Add 0.5 → 0..1'], explain: 'Scale first, then shift. (Shifting first would need different numbers: (x + 1) × 0.5.)' },
-            { prompt: 'Order the lines to colour a sphere by its normal:', items: [{ code: 'vec4 s = sphereNormal(uv);' }, { code: 'vec3 n = s.xyz;' }, { code: 'col = n * 0.5 + 0.5;' }, { code: 'col *= s.w;' }], explain: 'Get the normal, remap −1..1 → 0..1 for display, mask outside the sphere.' },
+            { prompt: 'Order the lines to colour a sphere by its normal (the direction its surface faces):', items: [{ code: 'vec4 s = sphereNormal(uv);' }, { code: 'vec3 n = s.xyz;' }, { code: 'col = n * 0.5 + 0.5;' }, { code: 'col *= s.w;' }], explain: 'Get the normal, remap −1..1 → 0..1 for display, mask outside the sphere.' },
           ],
         },
         {
@@ -521,7 +521,7 @@ x * 2.0 - 1.0</pre>
             const variants = [
               { t: 'vec2 p = uv * [[0]] - [[1]];\ncol = vec3(1.0 - step(0.5, length(p)));', s: [['2.0', ['1.0', '0.5', '4.0']], ['1.0', ['0.5', '2.0', '0.0']]], why: 'uv × 2 − 1 puts (0,0) in the middle and the edges at ±1. A radius-0.5 circle then fills half the width.' },
               { t: 'float s = sin(uv.x * TAU * 3.0);\ncol = vec3(s * [[0]] + [[1]]);', s: [['0.5', ['2.0', '1.0', '0.25']], ['0.5', ['0.0', '1.0', '-1.0']]], why: 'sin is −1..1; × 0.5 + 0.5 squeezes it into 0..1, so the dark parts are no longer clipped.' },
-              { t: 'vec4 s = sphereNormal(uv);\ncol = (s.xyz * [[0]] + [[1]]) * s.w;', s: [['0.5', ['1.0', '2.0', '-0.5']], ['0.5', ['0.0', '1.0', '-1.0']]], why: 'Normals are −1..1 per axis; × 0.5 + 0.5 gives the classic normal-map colours.', lvl: 2 },
+              { t: 'vec4 s = sphereNormal(uv);\ncol = (s.xyz * [[0]] + [[1]]) * s.w;', s: [['0.5', ['1.0', '2.0', '-0.5']], ['0.5', ['0.0', '1.0', '-1.0']]], why: 'The sphere\'s surface directions are −1..1 per axis; × 0.5 + 0.5 brings them into 0..1, so every direction gets a visible colour instead of black.', lvl: 2 },
               { t: 'float t = (uv.x - [[0]]) / [[1]];\ncol = vec3(saturate(t));', s: [['0.25', ['0.5', '0.0', '0.75']], ['0.5', ['0.25', '1.0', '0.75']]], why: 'Ramp from 0.25 to 0.75: subtract the start, divide by the width (0.5).', lvl: 2 },
               { t: 'col = vec3(remap(uv.y, [[0]], [[1]], 0.0, 1.0));', s: [['1.0', ['0.0', '0.5', '0.25']], ['0.0', ['1.0', '0.5', '0.75']]], why: 'Input range 1 → 0 (reversed) means the top maps to 0 (black) and the bottom to 1 (white).', lvl: 3 },
               { t: 'float s = sin(uv.x * TAU * 2.0);\ncol = vec3(remap(s, -1.0, 1.0, [[0]], [[1]]));', s: [['0.25', ['0.0', '0.5', '1.0']], ['0.75', ['1.0', '0.5', '0.25']]], why: 'The wave only goes from dark grey 0.25 to light grey 0.75: that is the output range.', lvl: 3 },
@@ -795,10 +795,11 @@ col = mix(shadow, light, bands);</pre>
             const srcs = [
               { e: 'uv.x', lvl: 1 }, { e: 'uv.y', lvl: 1 },
               { e: '1.0 - saturate(length(uv - 0.5) * 2.0)', lvl: 1 },
-              { e: 'fbm(uv * 4.0)', lvl: 2 }, { e: '0.5 + 0.5 * sin(uv.x * TAU * 2.0)', lvl: 2 },
+              { e: 'fbm(uv * 4.0)', note: ' // grey noise: a cloudy 0..1 pattern', lvl: 2 }, { e: '0.5 + 0.5 * sin(uv.x * TAU * 2.0)', lvl: 2 },
               { e: 'saturate(length(uv - 0.5) * 2.0)', lvl: 3 },
             ];
-            const src = rng.pick(lvlPool(srcs, level)).e;
+            const srcItem = rng.pick(lvlPool(srcs, level));
+            const src = srcItem.e;
             const ramp = rng.pick(['palette', 'toonramp']);
             const other = ramp === 'palette' ? 'toonramp' : 'palette';
             const mk = (t, alt) => ({ frag: `float t = ${src};\ncol = texture2D(${alt ? 'uRamp2' : 'uRamp'}, vec2(${t}, 0.5)).rgb;`, textures: alt ? RAMP(other, 'uRamp2') : RAMP(ramp) });
@@ -810,7 +811,7 @@ col = mix(shadow, light, bands);</pre>
                 { spec: { frag: `col = vec3(${src});` }, label: 't' },
                 { spec: { frag: 'col = texture2D(uRamp, uv).rgb;', textures: RAMP(ramp) }, label: 'ramp (left = 0, right = 1)' },
               ],
-              code: `float t = ${src};\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;`,
+              code: `float t = ${src};${srcItem.note || ''}\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;`,
               options: [right, ...rng.shuffle(wrongs).slice(0, 3)].map((s) => ({ shader: s })),
               explain: '<p>Dark parts of t (≈0) take the colour at the ramp\'s <b>left</b> end, bright parts (≈1) take the <b>right</b> end. Wrong answers used a reversed t (1 − t), a different ramp, or only a slice of the ramp.</p>',
             };
@@ -830,7 +831,7 @@ col = mix(shadow, light, bands);</pre>
               sub: 'Offset moves toward the hot (+) or cold (−) end. Contrast stretches.',
               params,
               build: (p) => ({ frag: `float t = ${src};\nt = saturate(t * uS + uO);\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;`, textures: RAMP(), uniforms: { uS: p.s ?? s, uO: p.o } }),
-              code: (p) => `float t = ${src};\nt = saturate(t * ${f(p.s ?? s, 2)} + ${f(p.o, 2)});\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;`,
+              code: (p) => `float t = ${src};${level === 3 ? ' // grey noise: a cloudy 0..1 pattern' : ''}\nt = saturate(t * ${f(p.s ?? s, 2)} + ${f(p.o, 2)});\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;`,
               compare: 'pixels',
               explain: `<p>Target: contrast ${n(s)}, offset ${n(o)}. Everything that ends up below 0 or above 1 after the remap gets clamped to the ramp's end colours.</p>`,
             };
@@ -845,7 +846,7 @@ col = mix(shadow, light, bands);</pre>
             const variants = [
               { t: `float t = [[0]];\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;`, s: [[te, T.filter((x) => x !== te)]], why: `The ramp's dark end (t = 0) is where the target is dark: that's <code>${te}</code>.` },
               { t: 'col = texture2D(uRamp, vec2([[0]], [[1]])).rgb;', s: [['uv.y', ['0.5', 'uv.x', '1.0 - uv.y']], ['0.5', ['uv.y', '0.0', 'uv.x']]], why: 'The colour changes bottom → top, so x of the lookup must be uv.y. The second coordinate doesn\'t matter for a ramp (it\'s the same in every row) — any choice that matches counts.', lvl: 2 },
-              { t: 'vec4 s = sphereNormal(uv);\nvec3 L = normalize(vec3(0.5, 0.6, 0.6));\nfloat t = dot(s.xyz, L) * [[0]] + [[1]];\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb * s.w;', s: [['0.5', ['1.0', '2.0', '-0.5']], ['0.5', ['0.0', '1.0', '-1.0']]], why: 'dot(N, L) is −1..1; the ramp needs 0..1 → × 0.5 + 0.5. Without it, the whole dark half of the sphere would be squashed into the first band.', lvl: 3, toon: true },
+              { t: 'float s = sin(uv.x * TAU * 2.0);\nfloat t = s * [[0]] + [[1]];\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;', s: [['0.5', ['1.0', '2.0', '-0.5']], ['0.5', ['0.0', '1.0', '-1.0']]], why: 'sin is −1..1; the ramp needs 0..1 → × 0.5 + 0.5. Without it, the whole negative half of the wave would be squashed into the first band.', lvl: 3, toon: true },
             ];
             const vr = rng.pick(lvlPool(variants, level));
             const slots = vr.s.map(([ans, wrong]) => ({ options: [wrong[0], ans, ...wrong.slice(1)], answer: ans }));
@@ -861,8 +862,8 @@ col = mix(shadow, light, bands);</pre>
             tf('A gradient map turns a single grey value into a colour by looking it up in a strip.', true, 'Grey value = x position in the ramp texture.'),
             tf('With a ramp texture you can only blend two colours.', false, 'A ramp can contain as many colours as you paint into it — that\'s its advantage over a single mix.'),
             tf('In <code>texture2D(ramp, vec2(t, 0.5))</code>, t = 0 reads the left end of the ramp.', true, 'Texture x = 0 is the left edge.'),
-            tf('Using the lighting term N·L as t through a 3-band ramp gives toon shading.', true, 'The hard bands in the ramp become the hard light/shadow steps.'),
-            tf('dot(N, L) can be used directly as a ramp coordinate without remapping.', false, 'It runs −1..1. Remap with × 0.5 + 0.5 (or saturate it) first.', 2),
+            tf('Feeding a lighting value (dark side 0, lit side 1) through a ramp with 3 hard bands gives toon shading.', true, 'The hard bands in the ramp become the hard light/shadow steps.'),
+            tf('A value that runs −1..1 (like sin) can be used directly as a ramp coordinate without remapping.', false, 'The ramp only covers 0..1: the whole negative half would read the left end. Remap with × 0.5 + 0.5 (or saturate it) first.', 2),
             tf('Ramp textures should use repeat wrapping so t = 1.0 reads the right end.', false, 'Repeat wrapping can blend the left edge in at t ≈ 1. Use clamp (or saturate t).', 2),
             tf('Changing the ramp texture changes the look without changing the shader code.', true, 'That\'s why artists like them.'),
             tf('Adding an offset to t before the lookup slides which colours appear.', true, 'Offset moves the whole picture toward one end of the ramp.'),

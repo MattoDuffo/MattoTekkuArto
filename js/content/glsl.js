@@ -13,8 +13,7 @@ const fmtVec = (arr) => (arr.length === 1 ? f(arr[0], 2) : `vec${arr.length}(${a
 /** Type-of-expression pool. lvl = minimum level. */
 const EXPRS = [
   { e: 'p.x', t: 'float', lvl: 1, why: 'One component of a vector is a float.' },
-  { e: 'c.rg', t: 'vec2', lvl: 1, why: 'Two letters → two components → vec2.' },
-  { e: 't.rgb', t: 'vec3', lvl: 1, why: 'Three letters → vec3.' },
+  { e: 'c.g', t: 'float', lvl: 1, why: 'One slot of a vec3 (green) is a float.' },
   { e: 'p * 2.0', t: 'vec2', lvl: 1, why: 'vec2 × float scales each component → still a vec2.' },
   { e: 'x * 2.0', t: 'float', lvl: 1, why: 'float × float = float.' },
   { e: 'c * x', t: 'vec3', lvl: 1, why: 'vec3 × float → vec3.' },
@@ -22,27 +21,24 @@ const EXPRS = [
   { e: 'x > 0.5', t: 'bool', lvl: 1, why: 'Comparisons give true/false → bool.' },
   { e: 'i + 1', t: 'int', lvl: 1, why: 'int + int = int (no dot in 1).' },
   { e: 'vec3(x)', t: 'vec3', lvl: 1, why: 'vec3(x) copies x into all three slots.' },
-  { e: 'p.yx', t: 'vec2', lvl: 2, why: 'Reordered, but still 2 letters → vec2.' },
-  { e: 'c.xxxx', t: 'vec4', lvl: 2, why: 'You can repeat letters: 4 letters → vec4.' },
+  { e: 'vec2(0.5, x)', t: 'vec2', lvl: 1, why: 'The constructor name is the type: two floats → vec2.' },
   { e: 'float(i)', t: 'float', lvl: 2, why: 'float(...) converts to float.' },
-  { e: 'dot(c, c)', t: 'float', lvl: 2, why: 'dot() always returns ONE number.' },
-  { e: 'length(p)', t: 'float', lvl: 2, why: 'A length is one number.' },
-  { e: 'texture2D(uTex, p)', t: 'vec4', lvl: 2, why: 'texture2D always returns RGBA → vec4.' },
-  { e: 'normalize(c)', t: 'vec3', lvl: 2, why: 'normalize keeps the size: vec3 in, vec3 out.' },
-  { e: 'mix(c, t.rgb, 0.5)', t: 'vec3', lvl: 2, why: 'mix of two vec3s is a vec3.' },
+  { e: 'dot(c, c)', t: 'float', lvl: 2, why: 'dot() is a weighted sum: it always returns ONE number.' },
+  { e: 'length(p)', t: 'float', lvl: 2, why: 'A length (distance from the origin) is one number.' },
+  { e: 'texture2D(uTex, p)', t: 'vec4', lvl: 2, why: 'A texture read gives back an RGBA colour → vec4.' },
+  { e: 'mix(c, vec3(1.0), 0.5)', t: 'vec3', lvl: 2, why: 'mix of two vec3 colours is a vec3 colour.' },
   { e: 'p.x + p.y', t: 'float', lvl: 2, why: 'float + float.' },
-  { e: 't.a', t: 'float', lvl: 2, why: 'One component → float.' },
-  { e: 'step(0.5, p)', t: 'vec2', lvl: 3, why: 'step works per component: a float edge with a vec2 x gives a vec2.' },
-  { e: 'floor(x)', t: 'float', lvl: 3, why: 'Trap! floor() returns a float (2.0), not an int.' },
+  { e: 't.a', t: 'float', lvl: 2, why: 'One component (alpha) → float.' },
+  { e: 'c + 0.5', t: 'vec3', lvl: 2, why: 'A single float added to a vec3 applies to every slot → vec3.' },
+  { e: 'i * 2', t: 'int', lvl: 2, why: 'int × int = int.' },
   { e: 'int(x)', t: 'int', lvl: 3, why: 'int(...) converts (and truncates).' },
   { e: 'c.r * p', t: 'vec2', lvl: 3, why: 'float × vec2 → vec2.' },
-  { e: 'distance(p, vec2(0.5))', t: 'float', lvl: 3, why: 'A distance is one number.' },
-  { e: 'cross(c, c)', t: 'vec3', lvl: 3, why: 'cross of two vec3s is a vec3 (a direction).' },
-  { e: 'abs(p - 0.5)', t: 'vec2', lvl: 3, why: 'abs works per component.' },
-  { e: 'max(c.r, c.g)', t: 'float', lvl: 3, why: 'max of two floats is a float.' },
   { e: 'c.x < c.y', t: 'bool', lvl: 3, why: 'A comparison of two floats → bool.' },
-  { e: 'fract(p * 4.0)', t: 'vec2', lvl: 3, why: 'fract per component → vec2.' },
   { e: 'texture2D(uTex, p).g', t: 'float', lvl: 3, why: 'vec4 → .g picks one float.' },
+  { e: 'float(x > 0.5)', t: 'float', lvl: 3, why: 'The comparison is a bool, but float(...) turns it into 1.0 or 0.0.' },
+  { e: 'dot(c, c) * p', t: 'vec2', lvl: 3, why: 'dot gives one float; float × vec2 → vec2.' },
+  { e: 'length(p) > 0.5', t: 'bool', lvl: 3, why: 'length is a float, and comparing it gives a bool.' },
+  { e: 'vec3(p, x) * 0.5', t: 'vec3', lvl: 3, why: 'vec3(p, x) is a vec3 (2 + 1 slots); × float keeps it a vec3.' },
 ];
 
 /** "Does it compile?" pool (all verified against WebGL1 / GLSL ES 1.00) */
@@ -66,7 +62,8 @@ const COMPILES = [
   { code: 'vec3 v = c * 2.0;', ok: 1 },
   { code: 'float k = pow(x, 2);', ok: 0, why: 'pow needs float arguments: pow(x, 2.0).' },
   { code: 'float k = clamp(x, 0, 1);', ok: 0, why: 'clamp(float, int, int) doesn\'t exist. Use 0.0 and 1.0.' },
-  { code: 'int k = floor(x);', ok: 0, why: 'floor returns a float. int(floor(x)) or int(x).' },
+  { code: 'int k = int(x * 2.0);', ok: 1, why: 'Do the maths in floats, then convert once.' },
+  { code: 'int k = x * 2.0;', ok: 0, why: 'A float can\'t go into an int without int(...).' },
   { code: 'vec3 v = vec3(1, 0, 0);', ok: 1, why: 'Surprise: constructors DO convert ints. Still, write 1.0 for clarity.' },
   { code: 'float k = 2.0 * float(i);', ok: 1 },
 ];
@@ -86,10 +83,10 @@ const CTORS = [
   { code: 'vec3 v = vec3(x, x);', ok: 0, why: '2 floats for 3 slots. Use vec3(x) or vec3(x, x, x).' },
   { code: 'vec2 v = vec2(1.0, 2.0, 3.0);', ok: 0, why: 'Too many arguments.' },
   { code: 'vec4 v = vec4(p.x, p.y, x);', ok: 0, why: 'Only 3 floats for a vec4.' },
-  { code: 'vec3 v = vec3(c.xy, t.w);', ok: 1, why: '2 + 1 = 3.' },
-  { code: 'vec4 v = vec4(c.xy, t.zw);', ok: 1, why: '2 + 2 = 4.' },
-  { code: 'vec3 v = t;', ok: 0, why: 'No automatic truncation in assignments: write t.rgb or vec3(t).' },
-  { code: 'vec2 v = c;', ok: 0, why: 'vec3 into vec2: use c.xy.' },
+  { code: 'vec3 v = vec3(p, t.a);', ok: 1, why: '2 + 1 = 3.' },
+  { code: 'vec4 v = vec4(p, vec2(x));', ok: 1, why: '2 + 2 = 4.' },
+  { code: 'vec3 v = t;', ok: 0, why: 'No automatic truncation in assignments: write vec3(t).' },
+  { code: 'vec2 v = c;', ok: 0, why: 'vec3 into vec2: use vec2(c).' },
 ];
 
 const SWIZ_COMPILE = [
@@ -117,8 +114,9 @@ const FN_COMPILE = [
   { code: 'vec2 d = length(p);', ok: 0, why: 'length returns a float.' },
   { code: 'float d = dot(c, c);', ok: 1 },
   { code: 'float d = dot(p, c);', ok: 0, why: 'dot needs two vectors of the SAME size.' },
-  { code: 'vec3 n = normalize(c);', ok: 1 },
-  { code: 'float n = normalize(c);', ok: 0, why: 'normalize returns a vector of the same size.' },
+  { code: 'float d = distance(p, vec2(0.5));', ok: 1, why: 'Two vec2 points in, one float (how far apart) out.' },
+  { code: 'vec2 d = distance(p, vec2(0.5));', ok: 0, why: 'distance returns ONE float, not a vec2.' },
+  { code: 'float d = distance(p, c);', ok: 0, why: 'Both points must be the same size: vec2 and vec2.' },
   { code: 'vec4 s = texture2D(uTex, p);', ok: 1 },
   { code: 'vec3 s = texture2D(uTex, p);', ok: 0, why: 'texture2D returns a vec4. Add .rgb.' },
   { code: 'vec3 s = texture2D(uTex, c);', ok: 0, why: 'A 2D texture needs vec2 coordinates.' },
@@ -131,10 +129,11 @@ const FN_COMPILE = [
   { code: 'float m = max(c, 0.0);', ok: 0, why: 'max(vec3, float) returns a vec3.' },
   { code: 'vec3 r = cross(c, c);', ok: 1 },
   { code: 'vec2 r = cross(p, p);', ok: 0, why: 'cross only exists for vec3.' },
-  { code: 'float a = atan(p.y, p.x);', ok: 1, why: 'GLSL\'s two-argument atan (HLSL calls it atan2).' },
-  { code: 'float a = atan2(p.y, p.x);', ok: 0, why: 'atan2 is HLSL. GLSL uses atan(y, x).' },
+  { code: 'vec3 s = sin(c);', ok: 1, why: 'genType: vec3 in, vec3 out.' },
+  { code: 'float s = sin(c);', ok: 0, why: 'sin(vec3) returns a vec3 (genType), not a float.' },
+  { code: 'vec3 s = texture2D(uTex, p).rgb;', ok: 1, why: 'vec4 result, then .rgb picks the colour.' },
   { code: 'vec2 s = smoothstep(0.0, 1.0, p);', ok: 1 },
-  { code: 'float q = mod(x, 2.0);', ok: 1 },
+  { code: 'vec4 m = mix(t, vec4(0.0), 0.5);', ok: 1, why: 'a and b are both vec4; t may be a float.' },
 ];
 
 // GLSL ↔ HLSL ↔ nodes dictionary
@@ -153,10 +152,11 @@ const DICT = [
   { glsl: 'vec4(c, 1.0)', hlsl: 'float4(c, 1)', ue: 'AppendVector', unity: 'Combine' },
   { glsl: 'c.rg', hlsl: 'c.rg', ue: 'ComponentMask', unity: 'Swizzle / Split' },
   { glsl: 'dot(a, b)', hlsl: 'dot(a, b)', ue: 'Dot', unity: 'Dot Product' },
-  { glsl: 'pow(x, y)', hlsl: 'pow(x, y)', ue: 'Power', unity: 'Power' },
-  { glsl: 'smoothstep(a, b, x)', hlsl: 'smoothstep(a, b, x)', ue: 'SmoothStep', unity: 'Smoothstep' },
   { glsl: 'gl_FragColor = …', hlsl: 'return …; // : SV_Target', ue: 'Base Color / Emissive pin', unity: 'Fragment output (Base Color)' },
 ];
+
+/** DICT rows whose Unreal / Unity node names the glsl.hlsl lesson's node table teaches */
+const NODE_TAUGHT = ['mix(a, b, t)', 'fract(x)', 'clamp(x, 0.0, 1.0)', 'texture2D(tex, uv)', '1.0 - x', 'c.rg', 'vec4(c, 1.0)', 'dot(a, b)'];
 
 /** Shuffle a bucket pool and convert to bucket items */
 function compileCards(rng, pool, count = 10) {
@@ -289,7 +289,7 @@ if (uv.x) …               // ✗ a float is not a bool</pre>
           gen: (rng) => {
             const variants = [
               { template: 'col = vec3(uv.x * [[0]]);', slots: [{ options: ['2.0', '2', '2f', '"2"'], answer: '2.0' }], body: (v) => `col = vec3(uv.x * ${v[0]});`, explain: '<code>2</code> is an int and <code>2f</code> isn\'t GLSL. <code>2.0</code> (or <code>2.</code>) is a float.' },
-              { template: 'float k = [[0]];\ncol = vec3(step(k, uv.x));', slots: [{ options: ['0.5', '1/2', '0.5f', 'half'], answer: '0.5' }], body: (v) => `float k = ${v[0]};\ncol = vec3(step(k, uv.x));`, explain: '<code>1/2</code> is integer division of two ints (= 0, and still an int!). <code>0.5f</code> is HLSL-style. <code>half</code> is an HLSL type, not a value.' },
+              { template: 'float k = [[0]];\nif (uv.x > k) col = vec3(1.0);', slots: [{ options: ['0.5', '1/2', '0.5f', 'half'], answer: '0.5' }], body: (v) => `float k = ${v[0]};\nif (uv.x > k) col = vec3(1.0);`, explain: '<code>1/2</code> is integer division of two ints (= 0, and still an int!). <code>0.5f</code> is HLSL-style. <code>half</code> is an HLSL type, not a value.' },
               { template: 'col = vec3(pow(uv.x, [[0]]));', slots: [{ options: ['3.0', '3', 'int(3)', 'vec2(3.0)'], answer: '3.0' }], body: (v) => `col = vec3(pow(uv.x, ${v[0]}));`, explain: 'pow(float, float) — both arguments must be floats of the same type as x.' },
               { template: 'int n = 4;\ncol = vec3(fract(uv.x * [[0]]));', slots: [{ options: ['float(n)', 'n', 'n.0', 'int(n)'], answer: 'float(n)' }], body: (v) => `int n = 4;\ncol = vec3(fract(uv.x * ${v[0]}));`, explain: 'An int variable must be converted: <code>float(n)</code>. <code>n.0</code> is not a thing.' },
               { template: 'if (uv.y > [[0]]) col = vec3(1.0);', slots: [{ options: ['0.25', '1/4', 'true', '0.25f'], answer: '0.25' }], body: (v) => `if (uv.y > ${v[0]}) col = vec3(1.0);`, explain: 'Compare a float with a float. <code>1/4</code> is int division and an int.' },
@@ -310,7 +310,7 @@ if (uv.x) …               // ✗ a float is not a bool</pre>
           questions: [
             tf('In GLSL ES 1.00, <code>float a = 1;</code> compiles.', false, '1 is an int; no automatic conversion. Write 1.0.'),
             tf('<code>2.</code> is a valid float literal.', true, 'A trailing dot makes it a float. <code>.5</code> also works.'),
-            tf('<code>floor(2.7)</code> returns the int 2.', false, 'floor returns a float: 2.0.'),
+            tf('<code>uv.x > 0.5</code> is a float.', false, 'A comparison gives a bool (true/false). float(uv.x > 0.5) turns it into 1.0 or 0.0.'),
             tf('A <code>vec3</code> can be multiplied by a <code>float</code>.', true, 'The float scales every component.'),
             tf('A <code>vec3</code> can be added to a <code>vec2</code>.', false, 'Sizes must match.'),
             tf('<code>if (x)</code> works when x is a float.', false, 'if needs a bool. Use if (x > 0.0).'),
@@ -395,9 +395,9 @@ vec3(uv, 0.0, 1.0) // 4     ✗ too many</pre>
               () => ({ code: `vec2 uv = ${fmtVec(p)};\nvec4 v = vec4(uv.y, 0.0, uv.x, 1.0);`, ans: [p[1], 0, p[0], 1], why: 'Each argument is one slot here, in the order written.' }),
               () => ({ code: `vec3 col = ${fmtVec(c)};\nvec2 v = vec2(col);`, ans: [c[0], c[1]], why: 'A single bigger vector is truncated: the first two components are kept.' }),
             ] : [
-              () => ({ code: `vec3 col = ${fmtVec(c)};\nvec4 v = vec4(col.b, col.rg, ${f(a)});`, ans: [c[2], c[0], c[1], a], why: '1 (col.b) + 2 (col.rg) + 1 = 4.' }),
-              () => ({ code: `vec2 uv = ${fmtVec(p)};\nvec3 v = vec3(uv.yx, uv.x);`, ans: [p[1], p[0], p[0]], why: 'uv.yx is (uv.y, uv.x), then uv.x again.' }),
-              () => ({ code: `vec4 t = vec4(${c.map((x) => f(x)).join(', ')}, ${f(a)});\nvec3 v = vec3(t.a, t.rg);`, ans: [a, c[0], c[1]], why: 'alpha first, then red and green.' }),
+              () => ({ code: `vec3 col = ${fmtVec(c)};\nvec4 v = vec4(col.b, vec2(col.r, col.g), ${f(a)});`, ans: [c[2], c[0], c[1], a], why: '1 (col.b) + 2 (the vec2 of red and green) + 1 = 4.' }),
+              () => ({ code: `vec2 uv = ${fmtVec(p)};\nvec3 v = vec3(vec2(uv.y, uv.x), uv.x);`, ans: [p[1], p[0], p[0]], why: 'The inner vec2 is (uv.y, uv.x), then uv.x again.' }),
+              () => ({ code: `vec4 t = vec4(${c.map((x) => f(x)).join(', ')}, ${f(a)});\nvec3 v = vec3(t.a, vec2(t.r));`, ans: [a, c[0], c[0]], why: 'alpha first, then vec2(t.r) fills two slots with red.' }),
               () => ({ code: `vec3 v = vec3(vec2(${f(a)}), ${f(p[0])});`, ans: [a, a, p[0]], why: 'vec2(a) is (a, a); then the last float.' }),
             ];
             const k = rng.pick(kinds)();
@@ -422,8 +422,8 @@ vec3(uv, 0.0, 1.0) // 4     ✗ too many</pre>
             const variants = [
               { template: 'col = vec3([[0]], [[1]]);', opts: [['uv', '0.0', 'uv.x', '1.0'], ['0.0', '1.0', 'uv', 'uv.y']], targets: [['uv', '0.0'], ['uv', '1.0'], ['0.0', 'uv'], ['1.0', 'uv']] },
               { template: 'col = vec3([[0]]);', opts: [['uv.x', 'uv', 'vec2(uv.x)', 'uv.y']], targets: [['uv.x'], ['uv.y']] },
-              { template: 'col = vec3(uv.y, [[0]]);', opts: [['uv', 'uv.x', '0.0', 'uv.yx']], targets: [['uv'], ['uv.yx']] },
-              { template: 'vec4 c = vec4([[0]], [[1]]);\ncol = c.rgb;', opts: [['uv', 'uv.x', 'vec3(uv, 0.0)', '1.0'], ['0.5, 1.0', '1.0', 'uv', '0.0, 0.0']], targets: [['uv', '0.5, 1.0'], ['uv', 'uv'], ['vec3(uv, 0.0)', '1.0']] },
+              { template: 'col = vec3(uv.y, [[0]]);', opts: [['uv', 'uv.x', '0.0', 'vec2(uv.x)']], targets: [['uv'], ['vec2(uv.x)']] },
+              { template: 'vec4 c = vec4([[0]], [[1]]);\ncol = vec3(c);', opts: [['uv', 'uv.x', 'vec3(uv, 0.0)', '1.0'], ['0.5, 1.0', '1.0', 'uv', '0.0, 0.0']], targets: [['uv', '0.5, 1.0'], ['uv', 'uv'], ['vec3(uv, 0.0)', '1.0']] },
             ];
             const vr = rng.pick(level === 1 ? variants.slice(0, 2) : variants);
             const t = rng.pick(vr.targets);
@@ -659,7 +659,7 @@ vec4 * vec3   ✗        vec3 * 2      ✗ (int!)</pre>
             const V = () => rng.pickN([0, 0.1, 0.2, 0.3, 0.4, 0.5, 1, 2], len);
             const a = V(), b = V();
             const k = rng.pick([0.5, 2, 3]);
-            const kinds = level === 1 ? ['add', 'scale', 'addf'] : level === 2 ? ['mul', 'add', 'scale', 'dot', 'step'] : ['dot', 'mul', 'avg', 'max', 'absd', 'mixed'];
+            const kinds = level === 1 ? ['add', 'scale', 'addf'] : level === 2 ? ['mul', 'add', 'scale', 'dot', 'step'] : ['dot', 'mul', 'avg', 'stepv', 'clampv', 'mixed'];
             const kind = rng.pick(kinds);
             const A = fmtVec(a), B = fmtVec(b);
             let code, res, why;
@@ -670,8 +670,8 @@ vec4 * vec3   ✗        vec3 * 2      ✗ (int!)</pre>
             else if (kind === 'dot') { code = `dot(${A}, ${B})`; res = [G.dot(a, b)]; why = 'Multiply slot by slot, then ADD them up → one float.'; }
             else if (kind === 'step') { const e = rng.pick([0.25, 0.35, 0.45]); code = `step(${f(e)}, ${A})`; res = G.step(e, a); why = `Each slot: 1 if ≥ ${n(e)}, else 0.`; }
             else if (kind === 'avg') { code = `(${A} + ${B}) * 0.5`; res = G.mul(G.add(a, b), 0.5); why = 'Bracket first, then halve each slot: the midpoint.'; }
-            else if (kind === 'max') { code = `max(${A}, ${B})`; res = G.max(a, b); why = 'max per slot (not "the bigger vector").'; }
-            else if (kind === 'absd') { code = `abs(${A} - ${B})`; res = G.abs(G.sub(a, b)); why = 'Subtract per slot, then drop the signs.'; }
+            else if (kind === 'stepv') { code = `step(${B}, ${A})`; res = G.step(b, a); why = 'A vector edge: each slot gets its own test — 1 where the slot of the 2nd vector ≥ the matching edge, else 0.'; }
+            else if (kind === 'clampv') { code = `clamp(${A} * 2.0, 0.0, 1.0)`; res = G.clamp(G.mul(a, 2), 0, 1); why = 'Double every slot first, then clamp each slot into 0..1 on its own.'; }
             else { code = `${A} * ${B} + ${f(k)}`; res = G.add(G.mul(a, b), k); why = 'Multiply slot by slot first, then add the float to every slot.'; }
             res = res.map((z) => +z.toFixed(3));
             return { prompt: 'What is the result?', code, answer: res.length === 1 ? res[0] : res, wrap: res.length > 1 ? vecName(res.length) : undefined, explain: `<p>${why} → <code>${fmtVec(res)}</code></p>` };
@@ -689,7 +689,7 @@ vec4 * vec3   ✗        vec3 * 2      ✗ (int!)</pre>
               { code: `dot(a, b)`, r: f(G.dot(a, b), 2) },
               { code: `a + b`, r: fmtVec(G.add(a, b)) },
               { code: `a - b`, r: fmtVec(G.sub(a, b)) },
-              { code: `length(a)`, r: f(G.length(a), 2) },
+              { code: `a * 2.0`, r: fmtVec(G.mul(a, 2)) },
             ];
             const pool = level === 1 ? ops.slice(0, 3) : ops;
             const ans = rng.pick(pool.slice(0, 2).concat(level === 3 ? pool : []));
@@ -698,7 +698,7 @@ vec4 * vec3   ✗        vec3 * 2      ✗ (int!)</pre>
             return {
               prompt: `<code>vec${len} a = ${fmtVec(a)};</code><br><code>vec${len} b = ${fmtVec(b)};</code><br>What is <code>${ans.code}</code>?`,
               options: opts.map((o) => ({ code: o })),
-              explain: `<p><code>a * b</code> = ${ops[0].r} (slot by slot, a vector). <code>dot(a, b)</code> = ${ops[1].r} (the slot products added up, one float).</p>`,
+              explain: `<p><code>${ans.code}</code> = <code>${ans.r}</code>. Remember: <code>a * b</code> = ${ops[0].r} (slot by slot, a vector). <code>dot(a, b)</code> = ${ops[1].r} (the slot products added up, one float).</p>`,
             };
           },
         },
@@ -713,9 +713,9 @@ vec4 * vec3   ✗        vec3 * 2      ✗ (int!)</pre>
             const sx = (u) => +(u >= e[0]), sy = (v2) => +(v2 >= e[1]);
             const rules = [
               { code: `vec2 s = step(${E}, uv);\ncol = vec3(s.x * s.y);`, solve: (u, v2) => sx(u) * sy(v2), note: 's.x * s.y is 1 only when BOTH are 1 → an AND.' },
-              { code: `vec2 s = step(${E}, uv);\ncol = vec3(max(s.x, s.y));`, solve: (u, v2) => Math.max(sx(u), sy(v2)), note: 'max(s.x, s.y) is 1 when EITHER is 1 → an OR.' },
+              { code: `vec2 s = step(${E}, uv);\ncol = vec3(clamp(s.x + s.y, 0.0, 1.0));`, solve: (u, v2) => Math.min(1, sx(u) + sy(v2)), note: 's.x + s.y is 2 where both are 1; clamp caps it at 1. So it is 1 when EITHER is 1 → an OR.' },
               { code: `vec2 s = step(${E}, uv);\ncol = vec3(s.x - s.y);`, solve: (u, v2) => Math.max(0, sx(u) - sy(v2)), note: 's.x − s.y is 1 only where s.x = 1 and s.y = 0 (negative values show as black).', lvl: 2 },
-              { code: 'vec2 d = abs(uv - 0.5);\nvec2 s = step(d, vec2(0.25));\ncol = vec3(s.x * s.y);', solve: (u, v2) => +(Math.abs(u - 0.5) <= 0.25 && Math.abs(v2 - 0.5) <= 0.25), note: 'step(d, 0.25) is 1 where d ≤ 0.25: within 0.25 of the centre on each axis → a centred square.', lvl: 3 },
+              { code: 'vec2 lo = step(vec2(0.25), uv);\nvec2 hi = step(uv, vec2(0.75));\nvec2 s = lo * hi;\ncol = vec3(s.x * s.y);', solve: (u, v2) => +(u >= 0.25 && u <= 0.75 && v2 >= 0.25 && v2 <= 0.75), note: 'lo is 1 where uv ≥ 0.25, hi is 1 where uv ≤ 0.75 (arguments swapped!). lo * hi keeps 0.25..0.75 on each axis; s.x * s.y needs both axes → a centred square.', lvl: 3 },
             ];
             const r = rng.pick(rules.filter((x) => (x.lvl || 1) <= level));
             return {
@@ -749,7 +749,7 @@ genType mix(genType a, genType b, genType t)</pre>
           title: 'Functions that collapse to one float',
           body: `<p>Some functions turn a vector into <b>one number</b>. Learn these — they're the usual type-error culprits:</p>
 <pre class="code">float length(genType x)            // how long
-float distance(genType a, genType b)
+float distance(genType a, genType b) // how far apart = length(a - b)
 float dot(genType a, genType b)     // weighted sum
 vec4  texture2D(sampler2D s, vec2 uv) // always vec4!
 vec3  cross(vec3 a, vec3 b)          // vec3 only</pre>
@@ -793,21 +793,21 @@ mix(vec3 a, float b, float t)     ✗ a and b must match</pre>
               () => { const e = pick([0.3, 0.5]), x = pick([0.2, 0.7, 0.9]); return { code: `step(${f(e)}, ${f(x)})`, ans: G.step(e, x), why: `Is x (${n(x)}) ≥ edge (${n(e)})? ${x >= e ? 'Yes → 1' : 'No → 0'}.` }; },
               () => { const x = pick([1.3, -0.4, 0.6, 2]); return { code: `clamp(${f(x)}, 0.0, 1.0)`, ans: G.clamp(x, 0, 1), why: 'Squeezed into 0..1.' }; },
               () => { const x = pick([2.75, 1.5, 3.25, 0.4]); return { code: `fract(${f(x)})`, ans: G.fract(x), why: 'The part after the decimal point.' }; },
-              () => { const x = pick([-0.3, 0.7, -2]); return { code: `abs(${f(x)})`, ans: Math.abs(x), why: 'Drop the sign.' }; },
+              () => { const x = pick([0.1, 0.5, 0.9]); return { code: `clamp(${f(x)}, 0.2, 0.8)`, ans: G.clamp(x, 0.2, 0.8), why: 'Below 0.2 → 0.2, above 0.8 → 0.8, in between stays as it is.' }; },
             ];
             const L2 = [
-              () => { const [a, b] = pick([[3, 4], [0.6, 0.8], [6, 8], [0.3, 0.4]]); return { code: `length(vec2(${f(a)}, ${f(b)}))`, ans: Math.hypot(a, b), why: `√(${n(a)}² + ${n(b)}²).` }; },
+              () => { const [a, b] = pick([[3, 4], [0.6, 0.8], [6, 8], [0.3, 0.4]]); return { code: `length(vec2(${f(a)}, ${f(b)}))`, ans: Math.hypot(a, b), why: `Pythagoras: √(${n(a)}² + ${n(b)}²).` }; },
               () => { const a = [pick([1, 2]), pick([2, 3])], b = [pick([3, 0.5]), pick([0.5, 1])]; return { code: `dot(vec2(${f(a[0])}, ${f(a[1])}), vec2(${f(b[0])}, ${f(b[1])}))`, ans: G.dot(a, b), why: `${n(a[0])}·${n(b[0])} + ${n(a[1])}·${n(b[1])}.` }; },
-              () => { const x = pick([5.5, 7, 4.5, 3]), y = pick([2, 3]); return { code: `mod(${f(x)}, ${f(y)})`, ans: G.mod(x, y), why: `Remainder after dividing by ${n(y)}.` }; },
-              () => { const x = pick([0.5, 0.25]); return { code: `smoothstep(0.0, 1.0, ${f(x)})`, ans: G.smoothstep(0, 1, x), why: 't²(3 − 2t).' }; },
-              () => { const a = pick([2, 3]), b = pick([2, 3]); return { code: `pow(${f(a)}, ${f(b)})`, ans: a ** b, why: `${a} multiplied by itself ${b} times.` }; },
+              () => { const a = pick([0.3, 0.6]), b = pick([0.4, 0.8]); return { code: `distance(vec2(0.0), vec2(${f(a)}, ${f(b)}))`, ans: Math.hypot(a, b), why: 'distance = length of the difference: here just the length of the second point.' }; },
+              () => { const x = pick([0.4, 0.7, 1.3]), k = pick([2, 3]); return { code: `fract(${f(x)} * ${f(k)})`, ans: G.fract(x * k), why: `${n(x)} × ${n(k)} = ${n(x * k)}; keep the part after the decimal point.` }; },
+              () => { const x = pick([0.3, 0.6, 0.8]), k = pick([2, 3]); return { code: `clamp(${f(x)} * ${f(k)}, 0.0, 1.0)`, ans: G.clamp(x * k, 0, 1), why: `${n(x)} × ${n(k)} = ${n(x * k)} first, then squeeze into 0..1.` }; },
             ];
             const L3 = [
-              () => { const x = pick([-1.5, -0.25, -2.5]); return { code: `floor(${f(x)})`, ans: Math.floor(x), why: 'floor goes DOWN — for negatives that means further from zero.' }; },
-              () => { const x = pick([-0.25, -1.75]); return { code: `fract(${f(x)})`, ans: G.fract(x), why: 'fract(x) = x − floor(x). For negatives: e.g. −0.25 − (−1) = 0.75.' }; },
-              () => { const a = pick([0.3, 0.6]), b = pick([0.4, 0.8]); return { code: `distance(vec2(0.0), vec2(${f(a)}, ${f(b)}))`, ans: Math.hypot(a, b), why: 'distance = length of the difference.' }; },
+              () => { const [a, b, c] = pick([[1, 2, 2], [2, 3, 6], [0.2, 0.4, 0.4]]); return { code: `length(vec3(${f(a)}, ${f(b)}, ${f(c)}))`, ans: Math.hypot(a, b, c), why: `√(${n(a)}² + ${n(b)}² + ${n(c)}²) — Pythagoras works in 3D too.` }; },
+              () => { const [a, b] = pick([[[1, 1], [4, 5]], [[0.5, 0.5], [0.8, 0.9]], [[2, 1], [5, 5]]]); return { code: `distance(vec2(${f(a[0])}, ${f(a[1])}), vec2(${f(b[0])}, ${f(b[1])}))`, ans: G.distance(a, b), why: `Difference first: (${n(b[0] - a[0])}, ${n(b[1] - a[1])}), then its length.` }; },
               () => { const t = pick([1.5, -0.5]); return { code: `mix(0.0, 10.0, ${f(t)})`, ans: G.mix(0, 10, t), why: 'mix does NOT clamp t: it extrapolates.' }; },
-              () => { const x = pick([0.5, 0.2]); return { code: `smoothstep(0.0, 0.4, ${f(x)})`, ans: G.smoothstep(0, 0.4, x), why: 'First t = (x − e0)/(e1 − e0), clamped to 0..1; then t²(3 − 2t).' }; },
+              () => { const lo = pick([0.2, 0.4]), hi = pick([0.6, 0.8]); const [e, x] = rng.chance(0.5) ? [lo, hi] : [hi, lo]; return { code: `step(${f(e)}, ${f(x)})`, ans: G.step(e, x), why: `Careful with the order: the FIRST argument is the edge (${n(e)}). Is x (${n(x)}) ≥ ${n(e)}? ${x >= e ? 'Yes → 1' : 'No → 0'}.` }; },
+              () => { const a = pick([[1, 0, 2], [0.5, 1, 2]]), b = pick([[2, 3, 0.5], [1, 0.5, 1]]); return { code: `dot(${fmtVec(a)}, ${fmtVec(b)})`, ans: G.dot(a, b), why: `${a.map((x, i) => `${n(x)}·${n(b[i])}`).join(' + ')}.` }; },
             ];
             const pool = level === 1 ? L1 : level === 2 ? [...L1, ...L2, ...L2] : [...L2, ...L3, ...L3];
             const k = rng.pick(pool)();
@@ -819,16 +819,16 @@ mix(vec3 a, float b, float t)     ✗ a and b must match</pre>
           blurb: 'Name the return type of built-in calls.',
           gen: (rng, level) => {
             const pool = [
-              { e: 'length(c)', t: 'float', lvl: 1 }, { e: 'normalize(c)', t: 'vec3', lvl: 1 }, { e: 'texture2D(uTex, p)', t: 'vec4', lvl: 1 },
+              { e: 'length(c)', t: 'float', lvl: 1 }, { e: 'sin(c)', t: 'vec3', lvl: 1 }, { e: 'texture2D(uTex, p)', t: 'vec4', lvl: 1 },
               { e: 'dot(p, p)', t: 'float', lvl: 1 }, { e: 'sin(p)', t: 'vec2', lvl: 1 }, { e: 'mix(c, c * 2.0, x)', t: 'vec3', lvl: 1 },
               { e: 'distance(p, vec2(0.5))', t: 'float', lvl: 2 }, { e: 'cross(c, c)', t: 'vec3', lvl: 2 }, { e: 'step(0.5, t)', t: 'vec4', lvl: 2 },
-              { e: 'clamp(c, 0.0, 1.0)', t: 'vec3', lvl: 2 }, { e: 'max(p, 0.0)', t: 'vec2', lvl: 2 }, { e: 'floor(x)', t: 'float', lvl: 2 },
-              { e: 'abs(t.xy)', t: 'vec2', lvl: 3 }, { e: 'length(t.rgb - c)', t: 'float', lvl: 3 }, { e: 'reflect(c, c)', t: 'vec3', lvl: 3 },
-              { e: 'smoothstep(0.0, 1.0, p)', t: 'vec2', lvl: 3 }, { e: 'atan(p.y, p.x)', t: 'float', lvl: 3 }, { e: 'texture2D(uTex, p).a', t: 'float', lvl: 3 },
+              { e: 'clamp(c, 0.0, 1.0)', t: 'vec3', lvl: 2 }, { e: 'max(p, 0.0)', t: 'vec2', lvl: 2 }, { e: 'sin(x)', t: 'float', lvl: 2 },
+              { e: 'fract(t.xy)', t: 'vec2', lvl: 3 }, { e: 'length(t.rgb - c)', t: 'float', lvl: 3 }, { e: 'mix(t, t * 0.5, p.x)', t: 'vec4', lvl: 3 },
+              { e: 'smoothstep(0.0, 1.0, p)', t: 'vec2', lvl: 3 }, { e: 'dot(t, t) * p', t: 'vec2', lvl: 3 }, { e: 'texture2D(uTex, p).a', t: 'float', lvl: 3 },
             ];
             const ex = rng.pick(pool.filter((x) => x.lvl <= level));
             const others = rng.shuffle(['float', 'vec2', 'vec3', 'vec4', 'int'].filter((t) => t !== ex.t)).slice(0, 3);
-            return { prompt: 'What type does this return?', sub: CTX_HTML, code: ex.e, options: [ex.t, ...others].map((t) => ({ code: t })), grid: true, explain: `<p><code>${ex.e}</code> → <b>${ex.t}</b>. ${['length', 'distance', 'dot', 'atan'].some((fn) => ex.e.startsWith(fn)) ? 'It collapses a vector into one number.' : ex.e.startsWith('texture2D(uTex, p)') && ex.t === 'vec4' ? 'Texture reads are always RGBA.' : 'genType: same size in, same size out.'}</p>` };
+            return { prompt: 'What type does this return?', sub: CTX_HTML, code: ex.e, options: [ex.t, ...others].map((t) => ({ code: t })), grid: true, explain: `<p><code>${ex.e}</code> → <b>${ex.t}</b>. ${ex.e.endsWith(').a') ? 'texture2D gives a vec4; .a picks one float (alpha).' : ex.e === 'dot(t, t) * p' ? 'dot collapses to one float; float × vec2 → vec2.' : ['length', 'distance', 'dot'].some((fn) => ex.e.startsWith(fn)) ? 'It collapses a vector into one number.' : ex.e.startsWith('texture2D(uTex, p)') && ex.t === 'vec4' ? 'Texture reads are always RGBA.' : 'genType: same size in, same size out.'}</p>` };
           },
         },
         {
@@ -849,8 +849,8 @@ mix(vec3 a, float b, float t)     ✗ a and b must match</pre>
             const variants = [
               { template: 'col = vec3(step([[0]], [[1]]));', opts: ['0.3', 'uv.x'], ans: rng.chance() ? ['0.3', 'uv.x'] : ['uv.x', '0.3'], why: 'step(edge, x): 1 where x ≥ edge. step(0.3, uv.x) → right side white; step(uv.x, 0.3) → left side white.' },
               { template: 'col = mix([[0]], [[1]], [[2]]);', opts: ['vec3(1.0, 0.0, 0.0)', 'vec3(0.0, 0.0, 1.0)', 'uv.x'], ans: rng.chance() ? ['vec3(1.0, 0.0, 0.0)', 'vec3(0.0, 0.0, 1.0)', 'uv.x'] : ['vec3(0.0, 0.0, 1.0)', 'vec3(1.0, 0.0, 0.0)', 'uv.x'], why: 'mix(a, b, t): a where t = 0 (left), b where t = 1 (right). t is always last.' },
-              { template: 'col = vec3(smoothstep([[0]], [[1]], [[2]]));', opts: ['0.2', '0.8', 'uv.x'], ans: rng.chance() ? ['0.2', '0.8', 'uv.x'] : ['0.8', '0.2', 'uv.x'], why: 'smoothstep(e0, e1, x): x last. Swapping e0 and e1 flips the ramp.', lvl: 2 },
-              { template: 'col = vec3(clamp([[0]], [[1]], [[2]]));', opts: ['uv.x', '0.25', '0.75'], ans: ['uv.x', '0.25', '0.75'], why: 'clamp(x, min, max): x first. The gradient is flattened below 0.25 and above 0.75.', lvl: 2 },
+              { template: 'col = vec3(smoothstep([[0]], [[1]], [[2]]));', opts: ['0.2', '0.8', 'uv.x'], ans: rng.chance() ? ['0.2', '0.8', 'uv.x'] : ['0.8', '0.2', 'uv.x'], why: 'smoothstep(e0, e1, x): x last. It makes a soft 0 → 1 ramp between the two edges; swapping e0 and e1 flips the ramp.', lvl: 2 },
+              { template: 'col = vec3(clamp([[0]], [[1]], [[2]]));', opts: ['uv.x', '0.25', '0.75'], ans: ['uv.x', '0.25', '0.75'], why: 'clamp(x, lo, hi): x first. The gradient is flattened below 0.25 and above 0.75.', lvl: 2 },
             ];
             const vr = rng.pick(variants.filter((x) => (x.lvl || 1) <= level));
             const fill = (vals) => vr.template.replace(/\[\[(\d+)\]\]/g, (_, i) => vals[+i]);
@@ -964,9 +964,12 @@ uv           TexCoord             UV</pre>
             const dirs = level === 1 ? [['glsl', 'hlsl'], ['hlsl', 'glsl']] : level === 2 ? [['glsl', 'hlsl'], ['hlsl', 'glsl'], ['glsl', 'ue'], ['glsl', 'unity']] : [['hlsl', 'ue'], ['ue', 'glsl'], ['unity', 'hlsl'], ['glsl', 'unity'], ['ue', 'unity']];
             const [from, to] = rng.pick(dirs);
             const label = { glsl: 'GLSL', hlsl: 'HLSL', ue: 'an Unreal material node', unity: 'a Unity Shader Graph node' };
-            const rows = DICT.filter((r) => r[from] !== r[to] && !r[to].startsWith('(') && !r[from].startsWith('('));
+            // node names are only taught for the rows in the lesson's node table
+            const nodes = from === 'ue' || from === 'unity' || to === 'ue' || to === 'unity';
+            const dict = nodes ? DICT.filter((r) => NODE_TAUGHT.includes(r.glsl)) : DICT;
+            const rows = dict.filter((r) => r[from] !== r[to] && !r[to].startsWith('(') && !r[from].startsWith('('));
             const row = rng.pick(rows.slice(0, level === 1 ? 10 : rows.length));
-            const opts = distinct(rng, row[to], (r) => { const w = r.pick(DICT)[to]; return w.startsWith('(') ? null : w; }, 4);
+            const opts = distinct(rng, row[to], (r) => { const w = r.pick(dict)[to]; return w.startsWith('(') ? null : w; }, 4);
             const isCode = (k) => k === 'glsl' || k === 'hlsl';
             return {
               prompt: `<b>${label[from]}</b>: <code>${row[from].replace(/</g, '&lt;')}</code><br>What is it in <b>${label[to]}</b>?`,
@@ -981,7 +984,7 @@ uv           TexCoord             UV</pre>
           gen: (rng, level) => {
             const variants = [
               { hlsl: 'col = lerp(float3(1, 0, 0), float3(0, 0, 1), uv.x);', template: 'col = [[0]](vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), uv.x);', slots: [{ options: ['mix', 'lerp', 'blend', 'interp'], answer: 'mix' }] },
-              { hlsl: 'col = frac(uv.x * 4.0).xxx;', template: 'col = vec3([[0]](uv.x * 4.0));', slots: [{ options: ['fract', 'frac', 'mod', 'floor'], answer: 'fract' }] },
+              { hlsl: 'col = frac(uv.x * 4.0).xxx;', template: 'col = vec3([[0]](uv.x * 4.0));', slots: [{ options: ['fract', 'frac', 'fraction', 'fmod'], answer: 'fract' }] },
               { hlsl: 'float3 c = float3(uv, 0.5);\ncol = c;', template: '[[0]] c = [[1]](uv, 0.5);\ncol = c;', slots: [{ options: ['vec3', 'float3', 'float', 'vec2'], answer: 'vec3' }, { options: ['vec3', 'float3', 'vec4', 'vec2'], answer: 'vec3' }] },
               { hlsl: 'col = tex2D(uTex, uv).rgb;', template: 'col = [[0]](uTex, uv).rgb;', slots: [{ options: ['texture2D', 'tex2D', 'Sample', 'sample2D'], answer: 'texture2D' }], tex: true },
               { hlsl: 'col = lerp(float3(0, 0, 0), float3(1, 1, 0), frac(uv.y * 3.0));', template: 'col = [[0]](vec3(0.0), vec3(1.0, 1.0, 0.0), [[1]](uv.y * 3.0));', slots: [{ options: ['mix', 'lerp'], answer: 'mix' }, { options: ['fract', 'frac'], answer: 'fract' }], lvl: 2 },
@@ -1003,10 +1006,10 @@ uv           TexCoord             UV</pre>
           blurb: 'Gotchas when moving code between GLSL, HLSL and engines.',
           questions: [
             q('A texture looks upside-down after porting from DirectX to OpenGL. Quick fix?', [{ code: 'uv.y = 1.0 - uv.y;' }, { code: 'uv = uv.yx;' }, { code: 'uv *= -1.0;' }, { code: 'uv.x = 1.0 - uv.x;' }], 'DirectX puts v = 0 at the top, OpenGL at the bottom. Flip y.'),
-            q('HLSL <code>saturate(x)</code> in standard GLSL is…', [{ code: 'clamp(x, 0.0, 1.0)' }, { code: 'saturate(x)' }, { code: 'normalize(x)' }, { code: 'max(x, 1.0)' }], 'GLSL has no saturate built in.'),
+            q('HLSL <code>saturate(x)</code> in standard GLSL is…', [{ code: 'clamp(x, 0.0, 1.0)' }, { code: 'saturate(x)' }, { code: 'mix(x, 0.0, 1.0)' }, { code: '1.0 - x' }], 'GLSL has no saturate built in: clamp(x, 0.0, 1.0) squeezes x into 0..1, which is exactly what saturate does.'),
             q('HLSL <code>mul(M, v)</code> in GLSL is…', [{ code: 'M * v' }, { code: 'dot(M, v)' }, { code: 'v + M' }, { code: 'mul(M, v)' }], 'GLSL uses the * operator for matrix × vector.'),
             q('Unreal\'s <b>OneMinus</b> node computes…', [{ code: '1.0 - x' }, { code: 'x - 1.0' }, { code: '-x' }, { code: '1.0 / x' }], 'Used everywhere to invert masks.'),
-            q('Unity\'s <b>Fraction</b> node is GLSL…', [{ code: 'fract(x)' }, { code: 'floor(x)' }, { code: 'x / y' }, { code: 'mod(x, 1)' }], 'Keeps the part after the decimal point.'),
+            q('Unity\'s <b>Fraction</b> node is GLSL…', [{ code: 'fract(x)' }, { code: 'frac(x)' }, { code: '1.0 - x' }, { code: 'x / 2.0' }], 'Keeps the part after the decimal point. (frac is the HLSL spelling, not GLSL.)'),
             q('Unreal\'s <b>ComponentMask</b> (R, G checked) is like…', [{ code: 'c.rg' }, { code: 'vec2(c)' }, { code: 'c * vec3(1, 1, 0)' }, { code: 'dot(c, c)' }], 'It picks channels: a swizzle. (vec2(c) also happens to give r,g, but the mask is a swizzle.)'),
             tf('<code>mod(-1.0, 3.0)</code> in GLSL and <code>fmod(-1, 3)</code> in HLSL give the same result.', false, 'GLSL mod → 2 (floored). HLSL fmod → −1 (truncated). Watch out for patterns left of 0.', 2),
             tf('<code>half</code> in HLSL is a lower-precision float.', true, '16-bit on many mobile GPUs. GLSL uses precision qualifiers (mediump) instead.', 2),

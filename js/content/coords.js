@@ -114,12 +114,12 @@ function pixelRule(rng, level) {
     () => ({ code: 'vec2 st = gl_FragCoord.xy / uRes;\nif (st.x > 0.5) col = vec3(1.0);', solve: (x) => +((x + 0.5) / 6 > 0.5), note: 'st is just uv computed by hand: right half of the screen is white.' }),
   ];
   const L2 = [
-    () => ({ code: 'if (mod(gl_FragCoord.x, 2.0) < 1.0) col = vec3(1.0);', solve: (x) => +(((x + 0.5) % 2) < 1), note: 'Centres 0.5, 2.5, 4.5 give mod 0.5 (< 1) → white. 1.5, 3.5, 5.5 give 1.5 → black. Every other column!' }),
+    () => { const t = rng.pick([2, 3, 4]); return { code: `vec2 st = gl_FragCoord.xy / uRes;\nif (st.y < 0.5 && gl_FragCoord.x > ${f(t)}) col = vec3(1.0);`, solve: (x, y) => +((y + 0.5) / 4 < 0.5 && x + 0.5 > t), note: `st.y < 0.5 → the bottom two rows (y centre 0.5, 1.5). gl_FragCoord.x > ${t} → columns whose centre is past ${t} pixels. Mixing uv and pixels is fine!` }; },
     () => { const a = rng.pick([2, 3, 4]), b = rng.pick([1, 2, 3]); return { code: `if (gl_FragCoord.x > ${f(a)} && gl_FragCoord.y < ${f(b)})\n  col = vec3(1.0);`, solve: (x, y) => +(x + 0.5 > a && y + 0.5 < b) }; },
     () => ({ code: 'vec2 st = gl_FragCoord.xy / uRes;\nif (st.x < 0.25 || st.y > 0.75) col = vec3(1.0);', solve: (x, y) => +((x + 0.5) / 6 < 0.25 || (y + 0.5) / 4 > 0.75), note: 'st.x < 0.25 → x centre < 1.5 (column 0). st.y > 0.75 → y centre > 3 (top row).' }),
   ];
   const L3 = [
-    () => ({ code: 'float c = mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0);\ncol = vec3(c);', solve: (x, y) => (x + y) % 2, note: 'floor(gl_FragCoord) is the integer pixel index. Adding x and y and taking mod 2 → a checkerboard of single pixels.' }),
+    () => ({ code: 'if (gl_FragCoord.x + gl_FragCoord.y < 4.0) col = vec3(1.0);', solve: (x, y) => +(x + y + 1 < 4), note: 'The two 0.5s add up to 1: it\'s column + row + 1 < 4, i.e. column + row ≤ 2 → a staircase in the bottom-left corner.' }),
     () => ({ code: 'if (gl_FragCoord.x - gl_FragCoord.y > 1.5) col = vec3(1.0);', solve: (x, y) => +(x - y > 1.5), note: 'The 0.5s cancel out: it\'s just column − row > 1.5, i.e. column ≥ row + 2.' }),
     () => ({ code: 'vec2 st = gl_FragCoord.xy / uRes;\nif (length(st - 0.5) < 0.3) col = vec3(1.0);', solve: (x, y) => +(Math.hypot((x + 0.5) / 6 - 0.5, (y + 0.5) / 4 - 0.5) < 0.3), note: 'Careful: st is NOT aspect-corrected here, so 0.3 of the width is more pixels than 0.3 of the height.' }),
   ];
@@ -326,7 +326,7 @@ col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
               sub: `The screen is ${W}×${H} pixels, so each pixel is ${n(1 / W)} wide. Bottom-left is (0,0).`,
               w: W, h: H, palette: BW,
               solve: (u, v, x, y) => +cells.some((c) => c[0] === x && c[1] === y),
-              explain: `<p>Pixel column = floor(uv.x × ${W}), row from the bottom = floor(uv.y × ${H}). E.g. ${pt(pts[0])} → column ${cells[0][0]}, row ${cells[0][1]} (counting from 0).</p>`,
+              explain: `<p>Pixel column = uv.x × ${W} with the decimals dropped, row from the bottom = uv.y × ${H} with the decimals dropped. E.g. ${pt(pts[0])} → column ${cells[0][0]}, row ${cells[0][1]} (counting from 0).</p>`,
             };
           },
         },
@@ -342,7 +342,8 @@ col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
           title: 'Numbers become light',
           body: `<p>A colour is 3 numbers (red, green, blue), each 0..1. A uv is 2 numbers, each 0..1. So we can just <b>pour uv into a colour</b>!</p>
 <p>Switch the channels on and off:</p>
-<ul><li><b>red = uv.x</b>: red grows to the right</li><li><b>green = uv.y</b>: green grows upwards</li></ul>`,
+<ul><li><b>red = uv.x</b>: red grows to the right</li><li><b>green = uv.y</b>: green grows upwards</li></ul>
+<div class="tip">💡 You can also set one channel on its own: <code>col.r</code>, <code>col.g</code> and <code>col.b</code> are the red, green and blue numbers inside <code>col</code>. E.g. <code>col.r = 1.0;</code> turns the red light fully on and leaves green and blue alone.</div>`,
           controls: [
             { name: 'r', label: 'use uv.x as red (0 = off, 1 = on)', min: 0, max: 1, step: 1, value: 1 },
             { name: 'g', label: 'use uv.y as green (0 = off, 1 = on)', min: 0, max: 1, step: 1, value: 0 },
@@ -449,16 +450,16 @@ col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
           blurb: 'Each channel gets its own test. Paint the resulting colours.',
           gen: (rng, level) => {
             const T = [0.25, 0.5, 0.75];
-            const ch = () => { const t = rng.pick(level === 1 ? [0.5] : T); const ax = rng.pick(['x', 'y']); return { t, ax, s: `step(${f(t)}, uv.${ax})`, fn: (u, v) => +((ax === 'x' ? u : v) >= t) }; };
+            const CH = ['r', 'g', 'b'];
+            const ch = () => { const t = rng.pick(level === 1 ? [0.5] : T); const ax = rng.pick(['x', 'y']); const cmp = level === 3 && rng.chance() ? '<' : '>'; return { line: (i) => `if (uv.${ax} ${cmp} ${f(t)}) col.${CH[i]} = 1.0;`, fn: (u, v) => { const w = ax === 'x' ? u : v; return +(cmp === '<' ? w < t : w > t); } }; };
             let rule;
             if (level < 3) {
-              const a = ch(); let b; do { b = ch(); } while (b.ax === a.ax);
+              const a = ch(); let b; do { b = ch(); } while (b.line(0).slice(0, 8) === a.line(0).slice(0, 8));
               const slots = rng.pick([[0, 1], [0, 2], [1, 2]]);
-              const parts = ['0.0', '0.0', '0.0']; parts[slots[0]] = a.s; parts[slots[1]] = b.s;
-              rule = { code: `col = vec3(${parts.join(',\n           ')});`, fn: (u, v) => { const c = [0, 0, 0]; c[slots[0]] = a.fn(u, v); c[slots[1]] = b.fn(u, v); return c; } };
+              rule = { code: `${a.line(slots[0])}\n${b.line(slots[1])}`, fn: (u, v) => { const c = [0, 0, 0]; c[slots[0]] = a.fn(u, v); c[slots[1]] = b.fn(u, v); return c; } };
             } else {
               const a = ch(), b = ch(), c2 = ch();
-              rule = { code: `col = vec3(${a.s},\n           ${b.s},\n           ${c2.s});`, fn: (u, v) => [a.fn(u, v), b.fn(u, v), c2.fn(u, v)] };
+              rule = { code: `${a.line(0)}\n${b.line(1)}\n${c2.line(2)}`, fn: (u, v) => [a.fn(u, v), b.fn(u, v), c2.fn(u, v)] };
             }
             const W = 4;
             const used = new Set();
@@ -469,11 +470,11 @@ col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
             const palette = pal.map((c) => ({ color: c.c, label: c.label }));
             return {
               prompt: 'Paint what this shader outputs:',
-              sub: '<code>step(t, x)</code> is 1 when x ≥ t, else 0. Each line is one channel: red, green, blue.',
+              sub: '<code>col</code> starts black. Each line can switch one channel fully on: <code>.r</code> red, <code>.g</code> green, <code>.b</code> blue.',
               code: rule.code,
               w: W, h: W, palette, showUV: level < 3,
               solve: (u, v) => palette.findIndex((p) => keyC(p.color) === keyC(rule.fn(u, v))),
-              explain: '<p>Work channel by channel: decide red (0/1), green (0/1), blue (0/1), then mix the lights. R+G = yellow, R+B = magenta, G+B = cyan, all = white.</p>',
+              explain: '<p>Work channel by channel: for each pixel decide red (on/off), green (on/off), blue (on/off), then mix the lights. R+G = yellow, R+B = magenta, G+B = cyan, all = white.</p>',
             };
           },
         },
@@ -542,7 +543,8 @@ col = mix(col, vec3(1.0), min(axis, 1.0));`,
 <pre class="code">vec2 p = uv - 0.5;        // range -0.5 .. 0.5
 vec2 p = uv * 2.0 - 1.0;  // range -1.0 .. 1.0</pre>
 <p>Both put (0,0) in the centre. The second is also <b>twice as big</b>, so the edges are at exactly ±1 — handy because "1" is a nice round radius.</p>
-<p>Below: <code>length(p)</code> (distance from the centre) with p = uv·2−1. It's 0 in the middle and exactly 1 at the middle of each edge.</p>`,
+<p>Below: <code>length(p)</code> with p = uv·2−1. <code>length</code> gives the <b>distance of p from (0, 0)</b> — Pythagoras: √(p.x² + p.y²). Since (0, 0) is now the centre, it's the distance from the centre: 0 in the middle and exactly 1 at the middle of each edge.</p>
+<div class="note">So <code>length(p) &lt; r</code> is true for every pixel closer than r to the centre: that's how you draw a circle.</div>`,
           controls: [{ name: 'r', label: 'circle radius', min: 0.1, max: 1.4, step: 0.05, value: 1 }],
           shader: (v) => ({ frag: 'vec2 p = uv * 2.0 - 1.0;\nfloat d = length(p);\ncol = vec3(d * 0.6);\ncol = mix(col, vec3(1.0, 0.8, 0.3), step(abs(d - uR), 0.012));', uniforms: { uR: v.r } }),
           code: (v) => `vec2 p = uv * 2.0 - 1.0;\nfloat d = length(p);  // 0 at centre, 1 at edge middles\n// yellow ring where d == ${f(v.r, 2)}`,
@@ -710,7 +712,7 @@ col = mix(col, vec3(1.0, 0.8, 0.3), step(length(p), 0.25));`;
             wrap.append(shaderView(spec, { size: 150, caption: 'square' }), shaderView(spec, { size: 300, height: 150, caption: '2:1 screen' }));
             el.append(wrap);
           },
-          code: 'col = mix(col, yellow, step(length(uv - 0.5), 0.3));\n// a "circle" of radius 0.3 … in uv units',
+          code: 'if (length(uv - 0.5) < 0.3) col = yellow;\n// a "circle" of radius 0.3 … in uv units',
         },
         {
           title: 'A rubber sheet',
@@ -744,7 +746,7 @@ p.x *= aspect;       // now 1 unit of x = 1 unit of y in pixels</pre>
             d.append(shaderView(spec, { size: W, height: H }));
             el.append(d);
           },
-          code: (v) => `float aspect = uRes.x / uRes.y; // ${n(v.a, 2)}\nvec2 p = uv - 0.5;\n${v.fix ? '' : '// '}p.x *= aspect;   ${v.fix ? '// p.x now goes ' + n(-v.a / 2, 2) + ' .. ' + n(v.a / 2, 2) : '// fix is OFF'}\nfloat circle = step(length(p), 0.3);`,
+          code: (v) => `float aspect = uRes.x / uRes.y; // ${n(v.a, 2)}\nvec2 p = uv - 0.5;\n${v.fix ? '' : '// '}p.x *= aspect;   ${v.fix ? '// p.x now goes ' + n(-v.a / 2, 2) + ' .. ' + n(v.a / 2, 2) : '// fix is OFF'}\nif (length(p) < 0.3) col = yellow; // circle`,
         },
         {
           title: 'Why centre first?',
@@ -784,7 +786,7 @@ p = (2.0*gl_FragCoord.xy - uRes) / uRes.y; // ShaderToy classic</pre>
               sub: level === 3 ? 'Work it out first, then check by eye.' : 'Hint: k = screen width ÷ screen height.',
               params: [{ name: 'k', label: 'p.x *= k', min: 0.25, max: 3, step: 0.05, target: a }],
               build: (p) => ({ defs: GRID_DEFS, frag: SCREEN_FRAG, uniforms: { uHalf: screenHalf(a), uK: p.k } }),
-              code: (p) => `vec2 p = uv - 0.5;\np.x *= ${f(p.k, 2)};  // aspect = ${W} / ${H} = ?\nfloat circle = step(length(p), 0.2);`,
+              code: (p) => `vec2 p = uv - 0.5;\np.x *= ${f(p.k, 2)};  // aspect = ${W} / ${H} = ?\nif (length(p) < 0.2) col = yellow; // circle`,
               explain: `<p>aspect = ${W} / ${H} = <b>${n(a)}</b>. ${a < 1 ? 'A tall screen has aspect < 1: x is <i>shrunk</i>, because the screen is narrower than it is tall.' : 'A wide screen has aspect > 1: x is stretched to match y.'}</p>`,
             };
           },
@@ -807,7 +809,7 @@ p = (2.0*gl_FragCoord.xy - uRes) / uRes.y; // ShaderToy classic</pre>
               const ans = [(u - 0.5) * a2, vv - 0.5];
               return { prompt: `Screen <b>${R[0]} × ${R[1]}</b>, uv = ${pt([u, vv])}. What is <code>p</code>?`, code: 'vec2 p = uv - 0.5;\np.x *= uRes.x / uRes.y;', answer: ans.map((z) => +z.toFixed(3)), wrap: 'vec2', explain: `<p>Centre first: ${pt([u - 0.5, vv - 0.5])}. Then only x is multiplied by ${n(a2, 2)} → <b>${nv(ans)}</b>.</p>` };
             }
-            return { prompt: `Screen <b>${R[0]} × ${R[1]}</b>. A round circle of radius 0.25 (aspect-corrected p) is how many <b>pixels</b> wide (diameter)?`, code: 'vec2 p = uv - 0.5;\np.x *= uRes.x / uRes.y;\nfloat c = step(length(p), 0.25);', answer: 0.5 * R[1], tolerance: 1, explain: `<p>After the fix, 1 unit = the screen <b>height</b> = ${R[1]} px. Diameter 0.5 → 0.5 × ${R[1]} = <b>${0.5 * R[1]} px</b>, in both directions.</p>` };
+            return { prompt: `Screen <b>${R[0]} × ${R[1]}</b>. A round circle of radius 0.25 (aspect-corrected p) is how many <b>pixels</b> wide (diameter)?`, code: 'vec2 p = uv - 0.5;\np.x *= uRes.x / uRes.y;\nif (length(p) < 0.25) col = vec3(1.0);', answer: 0.5 * R[1], tolerance: 1, explain: `<p>After the fix, 1 unit = the screen <b>height</b> = ${R[1]} px. Diameter 0.5 → 0.5 × ${R[1]} = <b>${0.5 * R[1]} px</b>, in both directions.</p>` };
           },
         },
         {
@@ -821,8 +823,7 @@ p = (2.0*gl_FragCoord.xy - uRes) / uRes.y; // ShaderToy classic</pre>
             tf('You should centre (<code>uv - 0.5</code>) before multiplying x by the aspect.', true, 'Otherwise the stretch happens around the left edge and your centre slides to the right.'),
             tf('On a square screen, the aspect fix changes nothing.', true, 'aspect = 1, and multiplying by 1 does nothing.'),
             tf('After <code>p.x *= aspect</code> on a wide screen, p.x still goes from −0.5 to 0.5.', false, 'It goes from −aspect/2 to +aspect/2, e.g. −1..1 on a 2:1 screen. Only y stays −0.5..0.5.', 2),
-            q('Why don\'t mesh materials usually need an aspect fix?', ['The artist laid out the UVs to match the surface proportions', 'GPUs fix it automatically', 'Meshes are always square', 'uv is in pixels on meshes'], 'UV unwrapping already keeps texels roughly square. Aspect fixes are for screen-space effects and non-square quads.', { level: 2 }),
-            q('<code>vec2 p = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;</code> — what range does p.y cover?', ['-1 .. 1', '0 .. 1', '-0.5 .. 0.5', '0 .. uRes.y'], 'At the bottom: (0 − H)/H = −1. At the top: (2H − H)/H = 1. And x is automatically aspect-correct.', { level: 3 }),
+            q('Why don\'t mesh materials usually need an aspect fix?', ['The artist laid out the UVs to match the surface proportions', 'GPUs fix it automatically', 'Meshes are always square', 'uv is in pixels on meshes'], 'UV unwrapping already keeps the texture\'s squares roughly square on the surface. Aspect fixes are for screen-space effects and non-square quads.', { level: 2 }),
             q('A 2:1 screen, aspect fixed. Which point is at the top-right corner?', [{ code: 'p = vec2(1.0, 0.5)' }, { code: 'p = vec2(0.5, 0.5)' }, { code: 'p = vec2(1.0, 1.0)' }, { code: 'p = vec2(2.0, 1.0)' }], 'Centred: (0.5, 0.5). Then x × 2 → (1.0, 0.5).', { level: 2 }),
             q('Another valid fix is…', [{ code: 'p.y /= uRes.x / uRes.y;' }, { code: 'p.y *= uRes.x / uRes.y;' }, { code: 'p.x /= uRes.x / uRes.y;' }, { code: 'p += uRes.x / uRes.y;' }], 'Dividing y by the aspect also makes both axes use the same unit (here: the screen width).', { level: 3 }),
           ],
@@ -1007,7 +1008,7 @@ p = (2.0*gl_FragCoord.xy - uRes) / uRes.y; // ShaderToy classic</pre>
             items: [
               { text: 'A 1-pixel-wide outline that must stay razor thin', bucket: 0 },
               { text: 'A circle covering 30% of the screen width', bucket: 1 },
-              { text: 'A vignette that looks the same on phone and TV', bucket: 1 },
+              { text: 'Darkening towards the screen edges that looks the same on phone and TV', bucket: 1 },
               { text: 'Pixel-art blocks of exactly 4×4 screen pixels', bucket: 0 },
               { text: 'A left-to-right gradient across the screen', bucket: 1 },
               { text: 'Dither pattern repeating every 2 pixels', bucket: 0, why: 'Dithering is about individual pixels.' },
