@@ -182,7 +182,7 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
             if (kind === 'half') return { prompt: `You render the effect at <b>half resolution</b> (${res[0] / 2}×${res[1] / 2}) instead of ${res[0]}×${res[1]}. What fraction of the pixels is left?`, sub: 'Answer as a decimal.', answer: 0.25, explain: '<p>Both width and height halve → ½ × ½ = <b>0.25</b> of the pixels. That\'s why half-res effects are ~4× cheaper.</p>' };
             if (kind === 'quarter') return { prompt: `An effect costs 8 ms at full resolution. Roughly how many ms at <b>quarter resolution</b> (¼ width, ¼ height)?`, answer: 0.5, explain: '<p>¼ × ¼ = 1/16 of the pixels → 8 / 16 = <b>0.5 ms</b> (ignoring fixed overheads).</p>' };
             const N = rng.pick([5, 7, 9]);
-            return { prompt: `A <b>${N}×${N}</b> blur kernel. How many texture reads per pixel if done in one 2D pass?`, answer: N * N, explain: `<p>${N} × ${N} = <b>${N * N}</b>. A separable blur (horizontal pass + vertical pass) needs only ${N} + ${N} = ${2 * N}.</p>` };
+            return { prompt: `A blur reads a <b>${N}×${N}</b> square of neighbouring pixels around every pixel. How many texture reads per pixel?`, answer: N * N, explain: `<p>${N} × ${N} = <b>${N * N}</b> reads — for every screen pixel. That\'s why big blurs are expensive (the Blur lesson shows a trick to cut this down).</p>` };
           },
         },
         {
@@ -197,7 +197,7 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
             tf('Colour grading usually needs to read neighbouring pixels.', false, 'It\'s per pixel: read one colour, change it.'),
             q('What is the input of a post-processing pass?', ['The rendered frame, as a texture', 'The meshes of the scene', 'The vertex positions', 'The CPU memory'], 'Render target → texture → post shader.'),
             q('In Unreal, the scene colour in a post process material comes from…', ['SceneTexture: PostProcessInput0', 'Vertex Color', 'Texture Coordinate only', 'World Position'], 'PostProcessInput0 = the frame so far.', { level: 2 }),
-            q('Why merge contrast, tint and vignette into one shader?', ['Fewer passes = fewer full-screen reads and writes', 'GLSL requires it', 'To get more colours', 'They don\'t work separately'], 'Every pass reads and writes the whole screen; merging saves bandwidth.', { level: 2 }),
+            q('Why merge contrast, tint and brightness into one shader?', ['Fewer passes = fewer full-screen reads and writes', 'GLSL requires it', 'To get more colours', 'They don\'t work separately'], 'Every pass reads and writes the whole screen; merging saves bandwidth.', { level: 2 }),
             q('Which needs a separate pass (can\'t be done per pixel from one read)?', ['Blur', 'Brightness', 'Tint', 'Invert'], 'Blur needs many neighbouring reads — often split into its own passes.'),
           ],
         },

@@ -219,50 +219,31 @@ pos.x += sway * weight;                    // wind, weight 0 at root → 1 at ti
               { text: 'A pattern that must stick to a spinning prop', bucket: 0 },
               { text: 'Snow on the upward-facing sides, however the rock is rotated', bucket: 1 },
               { text: 'Wind that blows the same way across the whole forest', bucket: 1 },
-              { text: 'A seamless brick texture across many separate walls', bucket: 1, why: 'World-aligned (triplanar) mapping lines up across objects.' },
+              { text: 'A seamless brick texture across many separate walls', bucket: 1, why: 'A pattern computed from the world position lines up across objects.' },
               { text: 'Coordinates where the camera sits at (0,0,0)', bucket: 2 },
               { text: 'Fog that gets thicker the further a point is in front of the camera', bucket: 2 },
-              { text: 'Sorting transparent objects by distance in front of the camera', bucket: 2 },
-              { text: 'A vignette that darkens the corners of the image', bucket: 3 },
+              { text: 'How far ahead of the camera a point is', bucket: 2 },
+              { text: 'Darkening the corners of the final image', bucket: 3 },
               { text: 'Where the player tapped on the display', bucket: 3 },
-              { text: 'A dither pattern based on gl_FragCoord', bucket: 3, why: 'gl_FragCoord is in pixels.' },
+              { text: 'A pattern computed from gl_FragCoord', bucket: 3, why: 'gl_FragCoord is in pixels.' },
               { text: 'The sun direction for the whole level', bucket: 1 },
             ],
           }),
         },
         {
           id: 'space-order', title: 'From model to monitor', engine: 'order', rounds: 3,
-          blurb: 'Order the spaces and transforms a vertex goes through.',
+          blurb: 'Order the spaces a vertex goes through.',
           gen: (rng, level) => {
             const V = [
-              { lvl: 1, prompt: 'Order the spaces a vertex passes through:', items: ['Object space', 'World space', 'View space', 'Clip space', 'Screen space'], explain: 'Object → world (model matrix) → view (view matrix) → clip (projection) → screen (divide + viewport).' },
-              { lvl: 2, prompt: 'Order the steps from modelled vertex to pixel:', items: ['Object-space position (from the mesh)', '× Model matrix → world space', '× View matrix → view space', '× Projection matrix → clip space', '÷ w → NDC (−1..1)', 'Viewport transform → pixels'], explain: 'The vertex shader does the three matrix multiplies; the GPU then divides by w and maps to pixels.' },
-              { lvl: 2, prompt: 'In <code>gl_Position = uProj * uView * uModel * vec4(pos, 1.0);</code> — which matrix is applied to the vertex first?', items: [{ code: 'uModel' }, { code: 'uView' }, { code: 'uProj' }], explain: 'Matrices apply right to left: the one closest to the vector acts first.' },
-              { lvl: 3, prompt: 'A typical model matrix is <code>M = T * R * S</code>. In which order are the operations applied to a vertex?', items: ['Scale', 'Rotate', 'Translate'], explain: 'Right to left: scale around the pivot, rotate around the pivot, then move to the world position. Translating first would make rotation swing the object around the world origin.' },
+              { lvl: 1, prompt: 'Order the spaces a vertex passes through:', items: ['Object space', 'World space', 'View space', 'Clip space', 'Screen space'], explain: 'Object (as modelled) → world (placed in the level) → view (relative to the camera) → clip (what gl_Position holds) → screen (pixels).' },
+              { lvl: 1, prompt: 'The chimney\'s four addresses, in the order a vertex shader converts them:', items: ['"1.2 m above the house\'s pivot"', '"At (2.8, 2.5) in the level"', '"4 m ahead of the camera, a bit to the right"', '"At pixel 620"'], explain: 'Object → world → view → screen: from "relative to the model" to "where on the display".' },
+              { lvl: 2, prompt: 'Order the spaces, including the step after clip space:', items: ['Object space', 'World space', 'View space', 'Clip space', 'NDC (clip ÷ w, −1..1)', 'Screen space (pixels)'], explain: 'Clip space is divided by w to get NDC (everything visible inside −1..1), which is then stretched to pixels.' },
               { lvl: 3, prompt: 'Order these, from the space where the camera is NOT special to the one measured in pixels:', items: ['World space', 'View space', 'Clip space', 'NDC', 'Screen space'], explain: 'World → view → clip → NDC → screen.' },
+              { lvl: 3, prompt: 'From what gl_Position holds to the pixel on screen:', items: ['Clip space: a vec4 (x, y, z, w)', 'Divide by w → NDC (−1..1)', 'Stretch to pixels → screen space (gl_FragCoord)'], explain: 'The vertex shader outputs clip space; the GPU divides by w and stretches −1..1 to the pixel grid.' },
             ];
             const pool = V.filter((x) => x.lvl <= level);
             const pick = rng.pick(level === 3 ? pool.filter((x) => x.lvl >= 2) : pool);
             return { prompt: pick.prompt, items: pick.items, explain: pick.explain };
-          },
-        },
-        {
-          id: 'which-matrix', title: 'Which matrix?', engine: 'mcq', rounds: 7,
-          blurb: 'Name the transform that takes you from one space to another.',
-          gen: (rng, level) => {
-            const P = [
-              ['object', 'world', 'The model matrix', 'It places the object in the level: its position, rotation and scale.'],
-              ['world', 'view', 'The view matrix', 'It moves the whole world so the camera ends up at the origin, looking down −Z.'],
-              ['view', 'clip', 'The projection matrix', 'It applies the camera\'s field of view and sets up w for the perspective divide.'],
-              ['object', 'clip', 'Projection × View × Model (the MVP)', 'All three combined. That\'s what most vertex shaders multiply by.'],
-              ['clip', 'NDC', 'Dividing by w (perspective divide)', 'Not a matrix: the GPU divides x, y, z by w automatically.'],
-              ['NDC', 'screen pixels', 'The viewport transform', 'Maps −1..1 to 0..width and 0..height. Done by the GPU.'],
-            ];
-            if (level >= 2) P.push(['world', 'object', 'The inverse of the model matrix', 'Undo the model matrix to get back to the object\'s own coordinates (e.g. to put a world-space hit point onto the mesh).']);
-            if (level >= 3) P.push(['view', 'world', 'The inverse of the view matrix (the camera\'s own transform)', 'The view matrix is the inverse of the camera\'s world transform.']);
-            const [a, b, ans, why] = rng.pick(P);
-            const opts = distinct(rng, ans, () => rng.pick(P)[2], 4);
-            return q(`Which transform takes a point from <b>${a}</b> space to <b>${b}</b> space?`, opts, why);
           },
         },
       ],
@@ -369,6 +350,39 @@ pos.x += sway * weight;                    // wind, weight 0 at root → 1 at ti
             }
             const pt = [p[0] + t[0], p[1] + t[1]]; const r = rot90(pt);
             return { prompt: `p = (${p.join(', ')}). This time the matrix is <code>R * T</code>: <b>first move</b> by (${t.join(', ')}), <b>then rotate 90° CCW around the origin</b>. Result?`, sub: 'Rotating (x, y) by 90° CCW gives (−y, x).', wrap: 'vec2', answer: r, tolerance: 0.01, explain: `<p>Move → (${pt.join(', ')}). Rotate around the origin → <b>(${r.join(', ')})</b>.</p><p>Compare with rotating first: you'd get a different point. Order matters!</p>` };
+          },
+        },
+        {
+          id: 'which-matrix', title: 'Which matrix?', engine: 'mcq', rounds: 7,
+          blurb: 'Name the transform that takes you from one space to another.',
+          gen: (rng, level) => {
+            const P = [
+              ['object', 'world', 'The model matrix', 'It places the object in the level: its position, rotation and scale.'],
+              ['world', 'view', 'The view matrix', 'It moves the whole world so the camera ends up at the origin, looking down −Z.'],
+              ['view', 'clip', 'The projection matrix', 'It applies the camera\'s field of view and sets up w for the perspective divide.'],
+              ['object', 'clip', 'Projection × View × Model (the MVP)', 'All three combined. That\'s what most vertex shaders multiply by.'],
+              ['clip', 'NDC', 'Dividing by w (perspective divide)', 'Not a matrix: the GPU divides x, y, z by w automatically.'],
+              ['NDC', 'screen pixels', 'The viewport transform', 'Maps −1..1 to 0..width and 0..height. Done by the GPU.'],
+            ];
+            if (level >= 2) P.push(['world', 'object', 'The inverse of the model matrix', 'Undo the model matrix to get back to the object\'s own coordinates (e.g. to put a world-space hit point onto the mesh).']);
+            if (level >= 3) P.push(['view', 'world', 'The inverse of the view matrix (the camera\'s own transform)', 'The view matrix is the inverse of the camera\'s world transform.']);
+            const [a, b, ans, why] = rng.pick(P);
+            const opts = distinct(rng, ans, () => rng.pick(P)[2], 4);
+            return q(`Which transform takes a point from <b>${a}</b> space to <b>${b}</b> space?`, opts, why);
+          },
+        },
+        {
+          id: 'matrix-order', title: 'Matrices in a row', engine: 'order', rounds: 3,
+          blurb: 'Order the matrices and steps that take a vertex to the screen.',
+          gen: (rng, level) => {
+            const V = [
+              { lvl: 1, prompt: 'Order the steps from modelled vertex to pixel:', items: ['Object-space position (from the mesh)', '× Model matrix → world space', '× View matrix → view space', '× Projection matrix → clip space', '÷ w → NDC (−1..1)', 'Viewport transform → pixels'], explain: 'The vertex shader does the three matrix multiplies; the GPU then divides by w and maps to pixels.' },
+              { lvl: 1, prompt: 'In <code>gl_Position = uProj * uView * uModel * vec4(pos, 1.0);</code> — order the matrices by when they act on the vertex:', items: [{ code: 'uModel' }, { code: 'uView' }, { code: 'uProj' }], explain: 'Matrices apply right to left: the one closest to the vector acts first.' },
+              { lvl: 2, prompt: 'A typical model matrix is <code>M = T * R * S</code>. In which order are the operations applied to a vertex?', items: ['Scale', 'Rotate', 'Translate'], explain: 'Right to left: scale around the pivot, rotate around the pivot, then move to the world position. Translating first would make rotation swing the object around the world origin.' },
+            ];
+            const pool = V.filter((x) => x.lvl <= level);
+            const pick = rng.pick(pool);
+            return { prompt: pick.prompt, items: pick.items, explain: pick.explain };
           },
         },
         {

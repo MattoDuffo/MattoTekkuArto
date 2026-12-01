@@ -250,9 +250,9 @@ export default {
           gen: (rng, level) => {
             const full = STAGES.map((s) => s.name);
             const L3 = [
-              { items: ['CPU: draw call', 'Vertex shader', 'Primitive assembly', 'Clipping', 'Perspective divide & viewport', 'Rasterization', 'Fragment shader', 'Depth test', 'Blending', 'Framebuffer'], prompt: 'The detailed pipeline — order all ten steps:', explain: 'Clipping and the perspective divide happen right after triangles are assembled, before rasterization. Depth test happens before blending: only surviving fragments are blended.' },
-              { items: ['Interpolate varyings (uv, normal…)', 'Run the fragment shader', 'Depth test', 'Blend with the colour already there', 'Write to the framebuffer'], prompt: 'The life of one fragment — order it:', explain: 'The fragment receives interpolated data, computes its colour, then the fixed stages decide whether and how it lands.' },
-              { items: ['Read attributes from the vertex buffer', 'Vertex shader multiplies by the MVP matrix', 'Output gl_Position and varyings', 'Assemble triangles', 'Perspective divide (x/w, y/w)', 'Viewport transform to pixel coordinates'], prompt: 'The life of one vertex — order it:', explain: 'The vertex shader outputs clip space. The divide by w and the mapping to pixels are done by fixed hardware afterwards.' },
+              { items: ['CPU: draw call', 'Vertex shader', 'Primitive assembly', 'Clipping', 'Rasterization', 'Fragment shader', 'Depth test', 'Blending', 'Framebuffer'], prompt: 'The detailed pipeline — order all nine steps:', explain: 'Clipping (cutting away parts outside the view) happens right after triangles are assembled, before rasterization. Depth test happens before blending: only surviving fragments are blended.' },
+              { items: ['Rasterizer finds the pixel is covered', 'Fragment receives its blended uv, normal…', 'Run the fragment shader', 'Depth test', 'Blend with the colour already there', 'Write to the framebuffer'], prompt: 'The life of one fragment — order it:', explain: 'The rasterizer creates the fragment and hands it its blended data, the fragment shader computes its colour, then the fixed stages decide whether and how it lands.' },
+              { items: ['CPU gathers the mesh and says "draw!"', 'Vertex shader moves the vertex from object space to the screen', 'Vertices are grouped in threes into triangles', 'Parts outside the view are clipped away', 'Rasterizer finds the pixels each triangle covers'], prompt: 'The life of one vertex — order it:', explain: 'The vertex shader places each corner; only then can fixed hardware build triangles, clip them, and find the covered pixels.' },
             ];
             if (level === 3) { const v = rng.pick(L3); return { prompt: v.prompt, items: v.items, explain: v.explain }; }
             const k = level === 1 ? 4 : 6;
@@ -281,14 +281,13 @@ export default {
               { text: 'Choosing a pixel\'s colour from a texture', bucket: 0, why: 'Fragment shader.' },
               { text: 'Throwing away fragments hidden behind closer ones', bucket: 1, why: 'The depth test. You only switch it on/off or pick the comparison.' },
               { text: 'Mixing a transparent pixel with the colour behind it', bucket: 1, why: 'Blending is fixed-function; you pick the blend mode.' },
-              { text: 'Blending vertex values across the triangle (interpolation)', bucket: 1, why: 'The rasterizer interpolates varyings for you.' },
+              { text: 'Blending the corner values (uv, normal…) across the triangle', bucket: 1, why: 'Fixed hardware does this blend before your fragment shader runs.' },
               { text: 'Grouping vertices into triangles', bucket: 1, why: 'Primitive assembly, using the index buffer.' },
               { text: 'Computing lighting per pixel', bucket: 0, why: 'Fragment shader.' },
               { text: 'Cutting off triangle parts outside the screen', bucket: 1, why: 'Clipping is automatic.' },
-              { text: 'Transforming vertices with the MVP matrix', bucket: 0, why: 'You write that line in the vertex shader.' },
+              { text: 'Moving vertices from object space to the screen', bucket: 0, why: 'That\'s the vertex shader\'s main job — you write that code.' },
               { text: 'Skipping triangles that face away (backface culling)', bucket: 1, why: 'A setting: Cull Back / Front / Off.' },
-              { text: 'Making a dissolve effect with discard', bucket: 0, why: 'discard is a fragment shader instruction.' },
-              { text: 'Dividing by w (perspective divide)', bucket: 1, why: 'Done automatically after the vertex shader.' },
+              { text: 'Mixing a noise pattern into a surface\'s colour', bucket: 0, why: 'Per-pixel colour = fragment shader.' },
             ],
           }),
         },
@@ -403,10 +402,10 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
               { text: 'Bend a character\'s arm with bones (skinning)', bucket: 0, why: 'Skinning moves vertices.' },
               { text: 'Apply a normal map', bucket: 1, why: 'Normal maps add per-pixel detail.' },
               { text: 'Turn a particle quad to face the camera', bucket: 0, why: 'Billboarding positions the corners.' },
-              { text: 'Dissolve an object with noise + discard', bucket: 1, why: 'discard kills individual pixels.' },
+              { text: 'Fade an object out pixel by pixel with a noise pattern', bucket: 1, why: 'Decided separately for every pixel.' },
               { text: 'Inflate a mesh along its normals', bucket: 0 },
               { text: 'Draw a sharp specular highlight', bucket: 1, why: 'Sharp details need per-pixel evaluation.' },
-              { text: 'Project positions with the MVP matrix', bucket: 0 },
+              { text: 'Move each corner from object space to the screen', bucket: 0 },
               { text: 'Tint the colour by a rim/fresnel term', bucket: 1 },
               { text: 'Make ocean waves move the surface up and down', bucket: 0 },
               { text: 'Draw a procedural checker pattern', bucket: 1 },
@@ -430,7 +429,7 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
                 prompt: `${k} identical opaque quads, each covering ${w}×${hh} pixels, are drawn <b>exactly on top of each other</b>, back to front. How many times does the fragment shader run in total?`,
                 sub: 'Drawn back to front, every layer passes the depth test (each is closer than the one before).',
                 answer: k * w * hh,
-                explain: `<p>Each layer is closer than the previous one, so each one is shaded: ${k} × ${w} × ${hh} = <b>${k * w * hh}</b>. Only ${w * hh} pixels are visible at the end — the rest is wasted work called <b>overdraw</b>. Drawing front to back would let the depth test reject the hidden layers early.</p>`,
+                explain: `<p>Each layer is closer than the previous one, so each one is shaded: ${k} × ${w} × ${hh} = <b>${k * w * hh}</b>. Only ${w * hh} pixels are visible at the end — the rest is <b>wasted work</b> (shading pixels that get covered). Drawing front to back would let the depth test reject the hidden layers early.</p>`,
               };
             }
             if (askVert) {
@@ -453,10 +452,10 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
           questions: [
             q('What does the vertex shader <b>must</b> output?', ['A clip-space position (gl_Position)', 'A pixel colour', 'A texture'], 'gl_Position is required. Varyings (uv, normal…) are optional extras.'),
             q('How does the fragment shader get the uv?', ['Through a varying, interpolated from the vertices', 'It reads the vertex buffer directly', 'From the CPU every pixel'], 'The vertex shader writes vUv per vertex; the rasterizer blends it per pixel.'),
-            tf('A fragment shader can change the position of its pixel.', false, 'Its position is fixed by the rasterizer. It can only colour it (or discard it).'),
+            tf('A fragment shader can change the position of its pixel.', false, 'Its position is fixed by the rasterizer. It can only colour it.'),
             tf('A vertex shader knows the final colour of the pixels around it.', false, 'Vertices are processed before any pixel exists.'),
             tf('For a big object on screen, the fragment shader usually runs many more times than the vertex shader.', true, 'Thousands of pixels vs a few thousand vertices — often 100× more.'),
-            tf('A tiny far-away object with 50,000 vertices covering 20 pixels runs the vertex shader more often.', true, '50,000 vertex runs vs ~20 fragment runs. That\'s why LODs (simpler far meshes) exist.', 2),
+            tf('A tiny far-away object with 50,000 vertices covering 20 pixels runs the vertex shader more often.', true, '50,000 vertex runs vs ~20 fragment runs. That\'s why games swap in simpler meshes for far-away objects.', 2),
             q('Where should "move the vertex up by sin(time)" go?', ['Vertex shader', 'Fragment shader', 'Blending settings'], 'Changing positions = vertex shader.'),
             q('Where should "multiply the colour by a texture" go?', ['Fragment shader', 'Vertex shader', 'Primitive assembly'], 'Texturing is per pixel.'),
             q('What is a <b>varying</b>?', ['A value written per vertex and read (interpolated) per pixel', 'A value that is the same for every pixel', 'A texture'], 'Uniform = same for all. Varying = vertex → pixel hand-off.'),
@@ -958,7 +957,7 @@ col = aWins ? vec3(0.95, 0.3, 0.3) : vec3(0.3, 0.5, 1.0);`, uniforms: { uS: v.s 
             if (askCount) {
               const cnt = steps.filter((s) => s.includes('✅')).length;
               const opts = distinct(rng, String(cnt), () => String(rng.int(1, k)), Math.min(4, k), (x) => x);
-              return q(`Fragments arrive at one pixel in this order (depth buffer cleared to 1.0, test "less"):<br>${list}<br>How many of them <b>pass</b> the depth test and write their colour?`, opts, explain + '<p>Each pass overwrites the previous colour — all of those were wasted work except the last (that\'s overdraw).</p>');
+              return q(`Fragments arrive at one pixel in this order (depth buffer cleared to 1.0, test "less"):<br>${list}<br>How many of them <b>pass</b> the depth test and write their colour?`, opts, explain + '<p>Each pass overwrites the previous colour — all of those were wasted work except the last (shading pixels that later get covered).</p>');
             }
             if (askDepth) {
               const opts = distinct(rng, n(stored), () => n(rng.pick([...depths, 1])), 4, (x) => x);
