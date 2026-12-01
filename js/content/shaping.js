@@ -64,21 +64,21 @@ const FN = [
   { e: 'step(0.5, x)', js: (x) => G.step(0.5, x), lvl: 1 },
   { e: 'x * 2.0', js: (x) => x * 2, lvl: 2 },
   { e: 'sqrt(x)', js: Math.sqrt, lvl: 2 },
-  { e: 'abs(x - 0.5) * 2.0', js: (x) => Math.abs(x - 0.5) * 2, lvl: 2 },
-  { e: '1.0 - abs(x - 0.5) * 2.0', js: (x) => 1 - Math.abs(x - 0.5) * 2, lvl: 2 },
+  { e: '(x - 0.5) * 2.0', js: (x) => (x - 0.5) * 2, lvl: 2 },
+  { e: '1.0 - step(0.5, x)', js: (x) => 1 - G.step(0.5, x), lvl: 2 },
   { e: 'x * 0.5', js: (x) => x * 0.5, lvl: 2 },
-  { e: 'fract(x * 2.0)', js: (x) => G.fract(x * 2), lvl: 3 },
+  { e: '4.0 * x * (1.0 - x)', js: (x) => 4 * x * (1 - x), lvl: 3 },
   { e: '1.0 - x * x', js: (x) => 1 - x * x, lvl: 3 },
   { e: 'x * 0.5 + 0.5', js: (x) => x * 0.5 + 0.5, lvl: 3 },
-  { e: 'floor(x * 4.0) / 3.0', js: (x) => Math.floor(x * 4) / 3, lvl: 3 },
-  { e: '0.5 + 0.5 * sin(x * TAU)', js: (x) => 0.5 + 0.5 * Math.sin(x * G.TAU), lvl: 3 },
+  { e: 'step(0.25, x) * 0.5 + step(0.75, x) * 0.5', js: (x) => G.step(0.25, x) * 0.5 + G.step(0.75, x) * 0.5, lvl: 3 },
+  { e: 'x * x * x', js: (x) => x * x * x, lvl: 3 },
 ];
 const DEMO_FNS = [
   { e: 'x', js: (x) => x, say: 'a straight ramp: y equals x' },
   { e: 'x * x', js: (x) => x * x, say: 'stays low for a while, then shoots up' },
   { e: '1.0 - x', js: (x) => 1 - x, say: 'a ramp going down' },
   { e: 'step(0.5, x)', js: (x) => G.step(0.5, x), say: '0 then suddenly 1 — a hard edge' },
-  { e: 'sqrt(x)', js: Math.sqrt, say: 'rises fast, then flattens out' },
+  { e: 'sqrt(x)', js: Math.sqrt, say: 'the square root (√x): rises fast, then flattens out' },
   { e: '1.0 - abs(x - 0.5) * 2.0', js: (x) => 1 - Math.abs(x - 0.5) * 2, say: 'a tent: peak in the middle' },
 ];
 const demoFn = (v) => DEMO_FNS[Math.round(v.k)] || DEMO_FNS[0];
@@ -493,7 +493,7 @@ step(a, x) * step(x, b)</pre>
               { t: `col = vec3(step([[0]], uv.x) * step(uv.x, [[1]]));`, s: [['0.3', ['0.7', '0.5', 'uv.y']], ['0.7', ['0.3', '0.5', 'uv.y']]], why: 'step(0.3, uv.x) = "right of 0.3", step(uv.x, 0.7) = "left of 0.7". Multiplied → band 0.3..0.7.', lvl: 2 },
               { t: `col = vec3(step([[0]], uv.y) - step([[1]], uv.y));`, s: [['0.25', ['0.75', '0.5', 'uv.x']], ['0.5', ['0.25', '0.75', 'uv.x']]], why: 'Above 0.25 minus above 0.5 → horizontal band 0.25..0.5.', lvl: 2 },
               { t: `col = vec3(step(0.5, uv.x) * [[0]]);`, s: [['step(0.5, uv.y)', ['step(uv.y, 0.5)', '1.0 - step(0.5, uv.x)', 'uv.y']]], why: 'Top-right quarter: right half AND top half.', lvl: 3 },
-              { t: `col = vec3([[0]](0.5, uv.x), 0.0, [[1]](uv.x, 0.5));`, s: [['step', ['max', 'smoothstep', 'mix']], ['step', ['min', 'mix', 'max']]], why: 'Red where uv.x ≥ 0.5, blue where 0.5 ≥ uv.x: two steps with swapped arguments are opposite masks.', lvl: 3 },
+              { t: `col = vec3([[0]](0.5, uv.x), 0.0, [[1]](uv.x, 0.5));`, s: [['step', ['dot', 'mix']], ['step', ['mix', 'dot']]], why: 'Red where uv.x ≥ 0.5, blue where 0.5 ≥ uv.x: two steps with swapped arguments are opposite masks.', lvl: 3 },
             ];
             const vr = rng.pick(lvlPool(variants, level));
             const slots = vr.s.map(([ans, wrong]) => ({ options: [wrong[0], ans, ...wrong.slice(1)], answer: ans }));
@@ -633,11 +633,11 @@ return t * t * (3.0 - 2.0 * t);</pre>
               const c = rng.step(0.25, 0.75, 0.05), w = rng.step(0.05, 0.25, 0.05);
               return {
                 prompt: 'Match the target using centre <b>c</b> and width <b>w</b>.',
-                sub: 'c = where it is half-grey. w = how far the blur spreads each way.',
+                sub: 'c = where it is half-grey. w = how far the soft part spreads each way.',
                 params: [{ name: 'c', label: 'centre c', min: 0, max: 1, step: 0.01, target: c }, { name: 'w', label: 'width w', min: 0.01, max: 0.4, step: 0.01, target: w }],
                 build: (p) => ({ frag: 'col = vec3(smoothstep(uC - uW, uC + uW, uv.x));', uniforms: { uC: p.c, uW: p.w } }),
                 code: (p) => `col = vec3(smoothstep(${f(p.c, 2)} - ${f(p.w, 2)}, ${f(p.c, 2)} + ${f(p.w, 2)}, uv.x));`,
-                explain: `<p>Target: c = ${n(c)}, w = ${n(w)} → smoothstep(${n(c - w, 2)}, ${n(c + w, 2)}, uv.x). Find the 50% grey first (that's c), then match the blur.</p>`,
+                explain: `<p>Target: c = ${n(c)}, w = ${n(w)} → smoothstep(${n(c - w, 2)}, ${n(c + w, 2)}, uv.x). Find the 50% grey first (that's c), then match the softness.</p>`,
               };
             }
             const down = level === 3;
@@ -839,11 +839,11 @@ return t * t * (3.0 - 2.0 * t);</pre>
             tf('<code>clamp(x, lo, hi)</code> equals <code>min(max(x, lo), hi)</code>.', true, 'First lift it to at least lo, then cap it at hi.', 2),
             tf('<code>max(a, b)</code> of two masks shows where <i>both</i> are bright.', false, 'max is bright where <b>either</b> is bright (union). Use min for "both" (intersection).', 2),
             tf('<code>min(a, b)</code> of two circle masks keeps only their overlap.', true, 'min is only high where both inputs are high.', 2),
-            tf('<code>saturate(-0.4)</code> returns 0.4.', false, 'Negative values become 0. (abs would give 0.4.)'),
+            tf('<code>saturate(-0.4)</code> returns 0.4.', false, 'Negative values become 0: saturate clamps to 0..1, it doesn\'t flip negatives to positive.'),
             tf('Plain GLSL has a built-in saturate() function.', false, 'GLSL doesn\'t — HLSL does. In GLSL write clamp(x, 0.0, 1.0) (this app adds saturate for convenience).', 2),
-            q('You want a value to never go below 0. Which?', ['max(x, 0.0)', 'min(x, 0.0)', 'abs(x)', 'step(0.0, x)'], 'max(x, 0.0) keeps x when positive and gives 0 otherwise. (abs would flip negatives to positive instead.)'),
+            q('You want a value to never go below 0. Which?', ['max(x, 0.0)', 'min(x, 0.0)', '1.0 - x', 'step(0.0, x)'], 'max(x, 0.0) keeps x when positive and gives 0 otherwise. min(x, 0.0) does the opposite (never above 0), and step only gives 0 or 1.'),
             q('Which keeps <code>t</code> inside 0..1 before using it in <code>mix</code>?', ['saturate(t)', 'fract(t)', 'max(t, 1.0)', 't * t'], 'saturate clamps to 0..1. fract would wrap around instead (1.2 → 0.2).', { level: 2 }),
-            q('<code>max(dot(N, L), 0.0)</code> in lighting is used to…', ['Stop negative light on surfaces facing away', 'Make the light brighter', 'Normalize the vector'], 'Faces pointing away give a negative dot product. max(…, 0) turns that into "no light" instead of "negative light".', { level: 3 }),
+            q('What does <code>col = vec3(min(uv.x, 0.5));</code> look like?', ['A gradient on the left half, flat mid-grey on the right half', 'Flat mid-grey on the left half, a gradient on the right half', 'Flat mid-grey everywhere'], 'min caps the value at 0.5: left of uv.x = 0.5 the normal gradient shows, from there on it is stuck at 0.5.', { level: 3 }),
           ],
         },
       ],
