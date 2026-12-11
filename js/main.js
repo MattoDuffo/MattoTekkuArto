@@ -25,7 +25,7 @@ function route() {
   const query = new URLSearchParams(qs || '');
   const r = parts[0] || '';
   document.body.classList.remove('fullscreen');
-  document.querySelectorAll('.sheet, .sheet-backdrop').forEach((e) => e.remove());
+  document.querySelectorAll('.sheet, .sheet-backdrop, .gloss, .gloss-backdrop').forEach((e) => e.remove());
   clear(app);
   clear(tabbar);
   TABS.forEach((t) => tabbar.append(h('a' + (t.match(r) ? '.on' : ''), { href: t.href }, h('span.ico', t.icon), t.label)));
@@ -45,7 +45,7 @@ function route() {
     }
   } catch (e) {
     console.error(e);
-    app.append(h('div.card', h('b', 'Something broke'), h('pre.code.wrap', String(e.stack || e))));
+    app.append(h('div.card', h('b', 'Something broke'), h('pre.code.wrap.plain', String(e.stack || e))));
   }
   window.scrollTo(0, 0);
 }

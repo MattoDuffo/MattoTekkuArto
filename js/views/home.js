@@ -58,7 +58,7 @@ export function homeView(root) {
     root.append(head, list);
   }
   if (cur.loadErrors.length) {
-    root.append(h('div.card', h('b', 'Some topics failed to load'), h('pre.code.wrap', cur.loadErrors.map((e) => e.file + ': ' + (e.error?.message || e.error)).join('\n'))));
+    root.append(h('div.card', h('b', 'Some topics failed to load'), h('pre.code.wrap.plain', cur.loadErrors.map((e) => e.file + ': ' + (e.error?.message || e.error)).join('\n'))));
   }
 }
 
