@@ -43,26 +43,79 @@ const VARS = new Set('uv col alpha N P pos normal uTime uRes uMouse gl_FragColor
 
 export function highlight(code) {
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // Every token except whitespace is wrapped in a ".tk" span (data-c = token class),
+  // so a tap on it can open a plain-language explanation (see glossary.js).
+  const tk = (c, cls, txt) => `<span class="tk${cls ? ' ' + cls : ''}" data-c="${c}">${txt}</span>`;
   let out = '';
-  const re = /(\/\/[^\n]*)|(\[\[(\d+)\]\])|(\{\{hl:)|(:hl\}\})|([A-Za-z_][A-Za-z0-9_]*)|(\d+\.?\d*(?:e[-+]?\d+)?|\.\d+)|([\s\S])/g;
+  const re = /(\/\/[^\n]*)|(\[\[(\d+)\]\])|(\{\{hl:)|(:hl\}\})|("[^"\n]*")|(#[A-Za-z_]\w*)|([A-Za-z_][A-Za-z0-9_]*)|(\d+\.?\d*(?:e[-+]?\d+)?|\.\d+)|(\+\+|--|->|::|&&|\|\||<<|>>|[-+*\/%=!<>]=)|(\s+)|([\s\S])/g;
   let m;
   while ((m = re.exec(code))) {
-    if (m[1]) out += `<span class="tk-com">${esc(m[1])}</span>`;
+    if (m[1]) out += tk('com', 'tk-com', esc(m[1]));
     else if (m[2]) out += `<span class="tk-blank" data-slot="${m[3]}">?</span>`;
     else if (m[4]) out += '<span class="tk-hl">';
     else if (m[5]) out += '</span>';
-    else if (m[6]) {
-      const w = m[6];
-      if (KW.has(w)) out += `<span class="tk-kw">${w}</span>`;
-      else if (TY.has(w)) out += `<span class="tk-ty">${w}</span>`;
-      else if (FN.has(w)) out += `<span class="tk-fn">${w}</span>`;
-      else if (VARS.has(w) || /^u[A-Z]/.test(w)) out += `<span class="tk-var">${w}</span>`;
-      else out += w;
-    } else if (m[7]) out += `<span class="tk-num">${m[7]}</span>`;
-    else out += esc(m[8]);
+    else if (m[6]) out += tk('str', 'tk-str', esc(m[6]));
+    else if (m[7]) out += tk('dir', 'tk-kw', m[7]);
+    else if (m[8]) {
+      const w = m[8];
+      const cls = KW.has(w) ? 'tk-kw' : TY.has(w) ? 'tk-ty' : FN.has(w) ? 'tk-fn' : (VARS.has(w) || /^u[A-Z]/.test(w)) ? 'tk-var' : '';
+      out += tk('id', cls, w);
+    } else if (m[9]) out += tk('num', 'tk-num', m[9]);
+    else if (m[10]) out += tk('op', '', esc(m[10]));
+    else if (m[11]) out += m[11];
+    else out += tk('op', '', esc(m[12]));
   }
   return out;
 }
+
+// ------------------------------------------------------------------ tap a token → explanation
+// One listener for the whole app: any ".tk" inside a <pre class="code"> opens a popup.
+// Code inside answer buttons / chips is left alone so tapping it still picks the answer.
+let glossaryMod = null;
+function closeGloss() {
+  document.querySelectorAll('.gloss, .gloss-backdrop').forEach((e) => e.remove());
+  document.querySelectorAll('.tk.picked').forEach((e) => e.classList.remove('picked'));
+}
+async function openGloss(span) {
+  const pre = span.closest('pre.code');
+  const spans = [...pre.querySelectorAll('.tk, .tk-blank')];
+  const toks = spans.map((e) => ({ t: e.textContent, c: e.classList.contains('tk-blank') ? 'blank' : e.dataset.c }));
+  const i = spans.indexOf(span);
+  glossaryMod ||= await import('./glossary.js');
+  let info;
+  try { info = glossaryMod.explainToken(toks, i, pre.textContent); } catch (err) { console.error(err); info = { word: span.textContent, kind: 'Code', html: '<p>Part of the code.</p>' }; }
+  closeGloss();
+  span.classList.add('picked');
+  const back = h('div.gloss-backdrop', { onclick: closeGloss });
+  const box = h('div.gloss', { role: 'dialog' },
+    h('div.gloss-head', h('code.gloss-word', info.word), h('span.gloss-kind', info.kind), h('button.gloss-x', { onclick: closeGloss, 'aria-label': 'Close' }, '✕')),
+    h('div.gloss-body', { html: info.html }),
+    info.ex ? h('div', h('div.small.dim', 'Example'), codeBlock(info.ex, 'wrap')) : null);
+  document.body.append(back, box);
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    const span = e.target.closest && e.target.closest('pre.code .tk');
+    if (!span || span.closest('button, .opt, .chip, a')) return;
+    e.stopPropagation();
+    openGloss(span);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeGloss(); });
+  window.addEventListener('hashchange', closeGloss);
+  // Code written straight into html (cheat sheets, explanations…) gets the same treatment.
+  // Blocks that already hold markup (pre-formatted readouts) or are marked .plain are left alone.
+  const tokenize = (root) => {
+    const list = root.matches?.('pre.code') ? [root] : root.querySelectorAll ? root.querySelectorAll('pre.code') : [];
+    for (const p of list) {
+      if (p.classList.contains('plain') || p.dataset.hl || p.children.length) continue;
+      p.dataset.hl = '1';
+      p.innerHTML = highlight(p.textContent.replace(/^\n+|\s+$/g, ''));
+    }
+  };
+  new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) tokenize(n); })
+    .observe(document.documentElement, { childList: true, subtree: true });
+}
+
 /** <pre> block with GLSL highlighting. Use {{hl:...:hl}} to highlight a part. */
 export function codeBlock(code, cls = '') {
   return h('pre.code' + (cls ? '.' + cls : ''), { html: highlight(code.replace(/^\n+|\s+$/g, '')) });
@@ -126,6 +179,8 @@ export function shaderView(spec, opts = {}) {
       opts.onTap(Math.min(1, Math.max(0, u)), Math.min(1, Math.max(0, v)), ev);
     };
     cv.addEventListener('pointerdown', handler);
+    // Only draggable views swallow the finger; tap-only views keep page scrolling.
+    if (opts.drag) cv.style.touchAction = 'none';
     if (opts.drag) cv.addEventListener('pointermove', (ev) => { if (ev.buttons || ev.pointerType === 'touch') handler(ev); });
   }
   // initial draw once connected (so getBoundingClientRect works)

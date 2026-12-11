@@ -183,10 +183,36 @@ pre.code.wrap { white-space: pre-wrap; word-break: break-word; }
 }
 .tk-blank.active { background: rgba(124,108,255,.55); border-style: solid; }
 .tk-hl { background: rgba(255,200,87,.18); border-radius: 4px; }
+.tk-str { color: #ffb38a; }
+/* every token in a code block can be tapped for an explanation (glossary.js) */
+pre.code .tk { cursor: pointer; border-radius: 3px; }
+pre.code .tk:hover { background: rgba(124,108,255,.22); }
+pre.code .tk.picked { background: rgba(124,108,255,.45); outline: 1px solid var(--accent); }
+.opt pre.code .tk, .chip .tk { cursor: inherit; }
+.opt pre.code .tk:hover { background: none; }
+.gloss-backdrop { position: fixed; inset: 0; z-index: 89; background: rgba(0,0,0,.35); }
+.gloss {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 90;
+  background: var(--bg2); border-top: 1px solid var(--line); border-radius: 20px 20px 0 0;
+  padding: 14px 16px calc(var(--safe-bot) + 18px); max-height: 60vh; overflow-y: auto;
+  box-shadow: 0 -10px 40px rgba(0,0,0,.5); max-width: 560px; margin: 0 auto;
+  animation: gloss-up .18s ease-out;
+}
+@keyframes gloss-up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+.gloss-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.gloss-word { font-size: 19px; font-weight: 700; color: #fff; word-break: break-all; }
+.gloss-kind { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--bg3); color: var(--dim); white-space: nowrap; }
+.gloss-x { margin-left: auto; border: 0; background: var(--bg3); border-radius: 50%; width: 32px; height: 32px; flex: none; }
+.gloss-body { font-size: 15.5px; }
+.gloss-body p { margin: 6px 0; }
+.gloss-body p.dim { color: var(--dim); }
+.gloss pre.code { margin: 4px 0 0; }
 
 /* ---------- shader views ---------- */
 .sview { position: relative; display: inline-block; border-radius: 12px; overflow: hidden; background: #000; line-height: 0; }
-.sview canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+/* no touch-action here: a finger on a preview must still scroll the page.
+   Views you can drag (tap engine, sliders on canvas…) set touch-action: none themselves. */
+.sview canvas { width: 100%; height: 100%; display: block; }
 .sview .cap {
   position: absolute; left: 6px; top: 6px; line-height: 1.2; font-size: 11px; padding: 2px 7px; border-radius: 8px;
   background: rgba(0,0,0,.6); color: #fff; pointer-events: none;

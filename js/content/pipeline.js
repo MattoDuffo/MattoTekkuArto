@@ -574,8 +574,8 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
               centres: true, centreColor: (x, y) => (done ? (cov.has(x + ',' + y) ? '#3ddc97' : '#4a4f63') : '#c9cde0'),
             });
             draw();
-            c.el.style.touchAction = 'none';
-            c.el.addEventListener('pointerdown', (ev) => {
+            c.el.style.touchAction = 'manipulation'; // taps only: swiping over the grid scrolls the page
+            c.el.addEventListener('click', (ev) => {
               if (done) return;
               const r = c.el.getBoundingClientRect();
               const x = Math.floor(((ev.clientX - r.left) / r.width) * W), y = Math.floor((1 - (ev.clientY - r.top) / r.height) * W);

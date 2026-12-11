@@ -936,7 +936,7 @@ const shakeDemo = (el) => {
   const spec = () => liqSpec({ fill: 0.5, wob: [st.tilt, 0], x: st.x, tilt: st.lean, cam: SHAKE_CAM, liq: LIQ.amber });
   const view = shaderView(spec(), { size: 300 });
   const cv = view.canvas;
-  cv.style.touchAction = 'none'; cv.style.cursor = 'grab';
+  cv.style.touchAction = 'pan-y'; cv.style.cursor = 'grab'; // sideways drag moves the bottle, vertical swipe still scrolls
   const toX = (ev) => { const r = cv.getBoundingClientRect(); return clamp(((ev.clientX - r.left) / r.width - 0.5) * 5.5, -1.5, 1.5); };
   let drag = false;
   cv.addEventListener('pointerdown', (e) => { drag = true; try { cv.setPointerCapture(e.pointerId); } catch { /* ok */ } st.tx = toX(e); });
