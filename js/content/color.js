@@ -1,5 +1,5 @@
 // Topic 3 — Colour as numbers: RGB, mixing light, colour maths, clamping, luminance, HSV.
-import { tf, q, distinct, G, f, n, nv, v, h, css } from './_kit.js';
+import { tf, q, distinct, G, f, n, nv, v, h, css, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
 
 const swatch = (c, label) => h('div', h('div.swatch', { style: { background: css(c), height: '48px', borderRadius: '10px', border: '1px solid rgba(255,255,255,.15)' } }), label ? h('div.small.dim.center', label) : null);
 
@@ -43,6 +43,26 @@ vec3 rgb2hsv(vec3 c){
   float d = q.x - min(q.w, q.y);
   return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
 }`;
+
+/** Display version of RGB2HSV for snippets: same function, every line commented. */
+const RGB2HSV_DECL = `// RGB colour → (hue, saturation, value), all 0..1: the reverse of hsv2rgb
+vec3 rgb2hsv(vec3 c) {
+  // helper numbers that pick the right hue sector
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  // sort the channels: the bigger of green / blue first…
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  // …then against red: q.x ends up as the largest channel
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  // gap between the largest and smallest channel (0 for greys)
+  float d = q.x - min(q.w, q.y);
+  // hue = which channel wins and by how much; saturation = gap ÷ largest;
+  // value = largest channel (the tiny 1e-10 avoids dividing by 0)
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}`;
+/** Snippet pieces. */
+const PHOTO = uniform('sampler2D', 'uTex', 'the photo (a texture set by the app)');
+const MAIN = '// ── inside main() ──';
+const WORKED = '✏️ Worked numbers · not shader code';
 
 // three overlapping "lamps" (additive Venn)
 const VENN = `
@@ -94,15 +114,38 @@ export default {
   cheatsheet: `
 <p>A colour = <code>vec3(red, green, blue)</code>, each <b>0..1</b> (not 0..255: divide by 255). Equal channels = grey.</p>
 <p><b>Light adds</b>: R+G = yellow, R+B = magenta, G+B = cyan, R+G+B = white.</p>
-<pre class="code">col = c * tint;        // multiply = filter / tint (darkens)
-col = c + vec3(0.2);   // add = brighten / glow (lifts blacks)
-col = c * 2.0;         // brightness
-col = 1.0 - c;         // invert
-col = clamp(c, 0.0, 1.0); // = saturate(c) in HLSL</pre>
+<pre class="code">${FRAG_TOP}
+${PHOTO}
+${uniform('vec3', 'uTint', 'a tint colour (a material setting)')}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// pick ONE of the lines below (each replaces col):
+// multiply = filter / tint (can only darken)
+col = c * uTint;
+// add = brighten / glow (lifts the blacks too)
+col = c + vec3(0.2);
+// multiply by a number = brightness
+col = c * 2.0;
+// invert: 0 ↔ 1 on every channel
+col = 1.0 - c;
+// keep every channel in 0..1 (= saturate(c) in HLSL)
+col = clamp(c, 0.0, 1.0);</pre>
 <p>Maths is per channel: <code>(1, .5, .2) * (.5, 1, 0) = (.5, .5, 0)</code>. The screen clips everything to 0..1.</p>
-<pre class="code">float avg  = (c.r + c.g + c.b) / 3.0;
-float luma = dot(c, vec3(0.2126, 0.7152, 0.0722)); // perceived
-col = mix(vec3(luma), c, saturation);</pre>
+<pre class="code">${FRAG_TOP}
+${PHOTO}
+${uniform('float', 'uSaturation', 'how colourful: 0 = grey, 1 = original (a slider)')}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// plain average of the channels: a simple grey
+float avg = (c.r + c.g + c.b) / 3.0;
+// perceived brightness: green counts most, blue least
+float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+// blend from grey (0) to the original colour (1)
+col = mix(vec3(luma), c, uSaturation);</pre>
 <p><b>HSV</b>: hue (0..1 around the wheel: 0 red, 1/6 yellow, 1/3 green, 1/2 cyan, 2/3 blue, 5/6 magenta), saturation, value. <code>hsv2rgb(vec3(fract(h + shift), s, v))</code> shifts hue.</p>`,
   concepts: [
     // ==================================================================
@@ -129,17 +172,24 @@ if (uv.y < 0.22) {
   vec3 lamp = i < 0.5 ? vec3(1.0, 0.0, 0.0) : i < 1.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
   col = lamp * step(uv.y / 0.2, val) * 0.9 + 0.05;
 }`, uniforms: { uC: [x.r, x.g, x.b] } }),
-          code: (x) => `col = vec3(${f(x.r, 2)}, ${f(x.g, 2)}, ${f(x.b, 2)});\n//        red   green  blue`,
+          code: (x) => `${MAIN}
+// how bright each lamp is: red, green, blue (0 = off, 1 = full)
+vec3 col = vec3(${f(x.r, 2)}, ${f(x.g, 2)}, ${f(x.b, 2)});
+${MAIN_END}`,
         },
         {
           title: '0..1, not 0..255',
           body: `<p>Photoshop and colour pickers usually show <b>0 to 255</b> (8-bit). Shaders use <b>0 to 1</b>. Same idea, different scale:</p>
-<pre class="code">shader value = picker value / 255
+<pre class="math">shader value = picker value / 255
 128 / 255 ≈ 0.5    255 / 255 = 1.0    51 / 255 = 0.2</pre>
 <p>Why 0..1? It makes maths natural: multiplying by 0.5 means "half as bright", multiplying two colours stays in range.</p>`,
           controls: [{ name: 'b', label: 'picker value (0..255)', min: 0, max: 255, step: 1, value: 204 }],
           shader: (x) => ({ frag: 'col = vec3(uK);', uniforms: { uK: x.b / 255 } }),
-          code: (x) => `// ${x.b} / 255 = ${n(x.b / 255, 3)}\ncol = vec3(${f(x.b / 255, 3)});`,
+          code: (x) => `${MAIN}
+// picker value ${x.b} ÷ 255 = ${n(x.b / 255, 3)} in shader units;
+// the same value in all three channels = a grey
+vec3 col = vec3(${f(x.b / 255, 3)});
+${MAIN_END}`,
           quiz: { q: 'A picker says R = 102. What is it in a shader?', options: ['0.4', '102.0', '0.102', '1.02'], answer: 0, explain: '102 / 255 = 0.4.' },
         },
         {
@@ -163,16 +213,23 @@ if (uv.y < 0.22) {
             { name: 't', label: 'extra blue', min: -0.3, max: 0.3, step: 0.01, value: 0 },
           ],
           shader: (x) => ({ frag: 'col = vec3(uG, uG, uG + uT);', uniforms: { uG: x.g, uT: x.t } }),
-          code: (x) => `col = vec3(${f(x.g, 2)}, ${f(x.g, 2)}, ${f(x.g + x.t, 2)});\n// ${Math.abs(x.t) < 0.005 ? 'equal → neutral grey' : x.t > 0 ? 'more blue → cool grey' : 'less blue → warm grey'}`,
+          code: (x) => `${MAIN}
+// red = green = ${n(x.g, 2)}, blue ${n(x.g + x.t, 2)}: ${Math.abs(x.t) < 0.005 ? 'all equal → neutral grey' : x.t > 0 ? 'more blue → cool grey' : 'less blue → warm grey'}
+vec3 col = vec3(${f(x.g, 2)}, ${f(x.g, 2)}, ${f(x.g + x.t, 2)});
+${MAIN_END}`,
           quiz: { q: 'Which of these is a pure grey?', options: ['vec3(0.3, 0.3, 0.3)', 'vec3(0.3, 0.3, 0.0)', 'vec3(0.3, 0.0, 0.3)'], answer: 0, explain: 'All three channels equal → grey.' },
         },
         {
           title: 'col.r is the same as col.x',
           body: `<p>A colour is just a <code>vec3</code> — the same type as a 3D position. You can read its parts as <code>.r .g .b</code> or <code>.x .y .z</code>: they're the same slots.</p>
-<pre class="code">vec3 c = vec3(1.0, 0.5, 0.2);
-c.r  // 1.0   (same as c.x)
-c.g  // 0.5   (same as c.y)
-c.b  // 0.2   (same as c.z)</pre>
+<pre class="code">// a colour: red 1.0, green 0.5, blue 0.2
+vec3 c = vec3(1.0, 0.5, 0.2);
+// the red slot: 1.0 (c.x reads the same slot)
+float r = c.r;
+// the green slot: 0.5 (same as c.y)
+float g = c.g;
+// the blue slot: 0.2 (same as c.z)
+float b = c.b;</pre>
 <div class="note">The GPU doesn't know it's a colour. It's three numbers. <i>You</i> decide what they mean.</div>`,
         },
       ],
@@ -260,7 +317,17 @@ c.b  // 0.2   (same as c.z)</pre>
             { name: 'b', label: 'blue lamp', min: 0, max: 1, step: 0.01, value: 1 },
           ],
           shader: (x) => ({ frag: VENN, uniforms: { uL: [x.r, x.g, x.b] } }),
-          code: (x) => `vec3 red   = vec3(${f(x.r, 2)}, 0.0, 0.0);\nvec3 green = vec3(0.0, ${f(x.g, 2)}, 0.0);\nvec3 blue  = vec3(0.0, 0.0, ${f(x.b, 2)});\n// centre: red + green + blue = vec3(${n(x.r, 2)}, ${n(x.g, 2)}, ${n(x.b, 2)})`,
+          code: (x) => `${MAIN}
+// the red lamp's light: only the red channel is on
+vec3 red   = vec3(${f(x.r, 2)}, 0.0, 0.0);
+// the green lamp's light
+vec3 green = vec3(0.0, ${f(x.g, 2)}, 0.0);
+// the blue lamp's light
+vec3 blue  = vec3(0.0, 0.0, ${f(x.b, 2)});
+// in the centre all three overlap and the light adds up:
+// (${n(x.r, 2)}, ${n(x.g, 2)}, ${n(x.b, 2)})
+vec3 col = red + green + blue;
+${MAIN_END}`,
         },
         {
           title: 'The secondary colours',
@@ -284,7 +351,10 @@ c.b  // 0.2   (same as c.z)</pre>
           body: `<p>Lamps don't have to be fully on. Red at full + green at half = <b>orange</b>. Slide green from 0 to 1 and you walk from red, through orange, to yellow.</p>`,
           controls: [{ name: 'g', label: 'green amount', min: 0, max: 1, step: 0.01, value: 0.5 }],
           shader: (x) => ({ frag: 'col = vec3(1.0, uG, 0.0);\nif (uv.y < 0.2) col = vec3(1.0, uv.x, 0.0) * step(0.006, abs(uv.x - uG));', uniforms: { uG: x.g } }),
-          code: (x) => `col = vec3(1.0, ${f(x.g, 2)}, 0.0);\n// ${x.g < 0.15 ? 'red' : x.g < 0.35 ? 'red-orange' : x.g < 0.65 ? 'orange' : x.g < 0.85 ? 'golden' : 'yellow'}`,
+          code: (x) => `${MAIN}
+// full red + ${n(x.g, 2)} green, no blue → ${x.g < 0.15 ? 'red' : x.g < 0.35 ? 'red-orange' : x.g < 0.65 ? 'orange' : x.g < 0.85 ? 'golden' : 'yellow'}
+vec3 col = vec3(1.0, ${f(x.g, 2)}, 0.0);
+${MAIN_END}`,
           after: '<div class="note">Strip at the bottom: all the in-between colours from red to yellow. The black tick marks your current value.</div>',
         },
       ],
@@ -383,7 +453,16 @@ c.b  // 0.2   (same as c.z)</pre>
             { name: 'b', label: 'tint blue', min: 0, max: 1, step: 0.01, value: 0.4 },
           ],
           shader: (x) => ({ frag: 'vec3 c = texture2D(uTex, uv).rgb;\ncol = c * uT;', uniforms: { uT: [x.r, x.g, x.b] }, textures: { uTex: 'photo' } }),
-          code: (x) => `vec3 c = texture2D(uTex, uv).rgb;\ncol = c * vec3(${f(x.r, 2)}, ${f(x.g, 2)}, ${f(x.b, 2)});\n// = vec3(c.r * ${n(x.r, 2)}, c.g * ${n(x.g, 2)}, c.b * ${n(x.b, 2)})`,
+          code: (x) => `${FRAG_TOP}
+${PHOTO}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// tint: each channel × its own number
+// = (c.r × ${n(x.r, 2)}, c.g × ${n(x.g, 2)}, c.b × ${n(x.b, 2)})
+col = c * vec3(${f(x.r, 2)}, ${f(x.g, 2)}, ${f(x.b, 2)});
+${MAIN_END}`,
           after: '<div class="note">× white <code>vec3(1.0)</code> changes nothing. × black <code>vec3(0.0)</code> kills everything. That\'s why "tint colour" defaults to white in materials.</div>',
         },
         {
@@ -392,14 +471,32 @@ c.b  // 0.2   (same as c.z)</pre>
 <p>Great for glows, emissive, rim light. Not great for "make it brighter" (multiply is usually better for that).</p>`,
           controls: [{ name: 'k', label: 'amount added', min: 0, max: 0.6, step: 0.01, value: 0.25 }],
           shader: (x) => ({ frag: 'vec3 c = texture2D(uTex, uv).rgb;\ncol = uv.x < 0.5 ? c : c + vec3(uK);', uniforms: { uK: x.k }, textures: { uTex: 'photo' } }),
-          code: (x) => `col = c + vec3(${f(x.k, 2)});  // right half\n// a black pixel (0,0,0) becomes (${n(x.k, 2)}, ${n(x.k, 2)}, ${n(x.k, 2)})`,
+          code: (x) => `${FRAG_TOP}
+${PHOTO}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// left half: the original; right half: + ${n(x.k, 2)} on every channel
+// (a black pixel (0,0,0) becomes (${n(x.k, 2)}, ${n(x.k, 2)}, ${n(x.k, 2)}))
+col = uv.x < 0.5 ? c : c + vec3(${f(x.k, 2)});
+${MAIN_END}`,
         },
         {
           title: 'Brightness: multiply by a number',
           body: `<p><code>c * 2.0</code> doubles every channel; <code>c * 0.5</code> halves it. Black stays black, so the picture keeps its contrast — unlike adding.</p>`,
           controls: [{ name: 'k', label: 'multiplier', min: 0, max: 3, step: 0.05, value: 1.5 }],
           shader: (x) => ({ frag: 'vec3 c = texture2D(uTex, uv).rgb;\ncol = uv.x < 0.5 ? c : c * uK;', uniforms: { uK: x.k }, textures: { uTex: 'photo' } }),
-          code: (x) => `col = c * ${f(x.k, 2)};  // right half\n// (0.4, 0.2, 0.1) → (${nv(G.mul([0.4, 0.2, 0.1], x.k), 2).slice(1, -1)})`,
+          code: (x) => `${FRAG_TOP}
+${PHOTO}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// left half: the original; right half: every channel × ${n(x.k, 2)}
+// (e.g. (0.4, 0.2, 0.1) → (${nv(G.mul([0.4, 0.2, 0.1], x.k), 2).slice(1, -1)}))
+col = uv.x < 0.5 ? c : c * ${f(x.k, 2)};
+${MAIN_END}`,
           after: '<div class="note">Above 1, bright parts go past 1.0 and clip to white. More on that in "Out of range".</div>',
         },
         {
@@ -408,14 +505,23 @@ c.b  // 0.2   (same as c.z)</pre>
 <p>Also used on masks all the time: <code>1.0 - mask</code> = "everything except the mask". Unreal calls it <b>OneMinus</b>.</p>`,
           controls: [{ name: 't', label: 'blend to inverted', min: 0, max: 1, step: 0.01, value: 1 }],
           shader: (x) => ({ frag: 'vec3 c = texture2D(uTex, uv).rgb;\ncol = mix(c, 1.0 - c, uT);', uniforms: { uT: x.t }, textures: { uTex: 'photo' } }),
-          code: (x) => `col = mix(c, 1.0 - c, ${f(x.t, 2)});\n// red (1,0,0) → 1 - red = (0,1,1) cyan`,
+          code: (x) => `${FRAG_TOP}
+${PHOTO}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// 1.0 − c flips each channel: red (1,0,0) → (0,1,1) cyan.
+// mix blends from the original (0) to the inverted (1): here ${n(x.t, 2)}
+col = mix(c, 1.0 - c, ${f(x.t, 2)});
+${MAIN_END}`,
         },
         {
           title: 'Per channel, every time',
           body: `<p>All of this is just ordinary maths done <b>three times</b>, once per channel:</p>
-<pre class="code">vec3(1.0, 0.5, 0.2) * vec3(0.5, 1.0, 0.0)
- = vec3(1.0*0.5, 0.5*1.0, 0.2*0.0)
- = vec3(0.5,     0.5,     0.0)</pre>
+<pre class="math">(1.0, 0.5, 0.2) × (0.5, 1.0, 0.0)
+ = (1.0 × 0.5, 0.5 × 1.0, 0.2 × 0.0)
+ = (0.5,       0.5,       0.0)</pre>
 <p>Try it: change the second colour and follow the numbers.</p>`,
           controls: [
             { name: 'r', label: 'b.r', min: 0, max: 1, step: 0.1, value: 0.5 },
@@ -426,7 +532,17 @@ c.b  // 0.2   (same as c.z)</pre>
             { spec: { frag: 'col = vec3(1.0, 0.5, 0.2);' }, label: 'a = (1, 0.5, 0.2)' },
             { spec: (x) => ({ frag: 'col = vec3(1.0, 0.5, 0.2) * uB;', uniforms: { uB: [x.r, x.g, x.b] } }), label: 'a * b' },
           ],
-          code: (x) => { const r = G.mul([1, 0.5, 0.2], [x.r, x.g, x.b]); return `vec3 a = vec3(1.0, 0.5, 0.2);\nvec3 b = vec3(${f(x.r, 1)}, ${f(x.g, 1)}, ${f(x.b, 1)});\na * b = vec3(${n(r[0], 2)}, ${n(r[1], 2)}, ${n(r[2], 2)})`; },
+          code: (x) => `${MAIN}
+// colour a (fixed)
+vec3 a = vec3(1.0, 0.5, 0.2);
+// colour b (the sliders)
+vec3 b = vec3(${f(x.r, 1)}, ${f(x.g, 1)}, ${f(x.b, 1)});
+// multiply channel by channel: (a.r × b.r, a.g × b.g, a.b × b.b)
+vec3 col = a * b;
+${MAIN_END}`,
+          mathLabel: WORKED,
+          math: (x) => { const r = G.mul([1, 0.5, 0.2], [x.r, x.g, x.b]); return `a × b = (1.0 × ${n(x.r, 1)}, 0.5 × ${n(x.g, 1)}, 0.2 × ${n(x.b, 1)})
+      = (${n(r[0], 2)}, ${n(r[1], 2)}, ${n(r[2], 2)})`; },
           quiz: { q: '<code>vec3(0.8, 0.4, 1.0) * 0.5</code> = ?', options: ['(0.4, 0.2, 0.5)', '(1.3, 0.9, 1.5)', '(0.8, 0.4, 0.5)'], answer: 0, explain: 'A single number multiplies every channel.' },
         },
       ],
@@ -521,7 +637,14 @@ c.b  // 0.2   (same as c.z)</pre>
 <p>Here the gradient is <code>uv.x * k</code>. Raise k: everything past 1.0 just becomes flat white.</p>`,
           controls: [{ name: 'k', label: 'k', min: 1, max: 4, step: 0.1, value: 2 }],
           shader: (x) => ({ frag: 'float g = uv.x * uK;\ncol = vec3(g);\nif (uv.y < 0.15) col = vec3(step(1.0, g), 0.0, 0.0) * 0.8;', uniforms: { uK: x.k } }),
-          code: (x) => `col = vec3(uv.x * ${f(x.k, 1)});\n// uv.x > ${n(1 / x.k, 2)} → value > 1 → shown as 1 (white)\n// red strip at the bottom marks the clipped part`,
+          code: (x) => `${FRAG_TOP}
+
+${MAIN_START}
+// grey level = uv.x × ${n(x.k, 1)}: goes from 0 up to ${n(x.k, 1)}.
+// uv.x > ${n(1 / x.k, 2)} → value > 1 → shown as 1 (white)
+// (the red strip at the bottom of the demo marks the clipped part)
+col = vec3(uv.x * ${f(x.k, 1)});
+${MAIN_END}`,
           graph: { fns: (x) => [{ f: (t) => t * x.k, label: 'value', color: '#6bdfff', dash: [4, 4] }, { f: (t) => Math.min(1, t * x.k), label: 'shown on screen', color: '#ffd479' }], opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 2.2 } },
         },
         {
@@ -530,32 +653,56 @@ c.b  // 0.2   (same as c.z)</pre>
 <p>Here <code>col = vec3(uv.x - k)</code>: the left part goes negative and is all equally black — even though the numbers are different (−0.1, −0.3…).</p>`,
           controls: [{ name: 'k', label: 'k subtracted', min: 0, max: 0.8, step: 0.05, value: 0.4 }],
           shader: (x) => ({ frag: 'float g = uv.x - uK;\ncol = vec3(g);\nif (uv.y < 0.15) col = vec3(0.0, 0.0, step(g, 0.0)) * 0.8;', uniforms: { uK: x.k } }),
-          code: (x) => `col = vec3(uv.x - ${f(x.k, 2)});\n// uv.x < ${n(x.k, 2)} → negative → black (blue strip marks it)`,
+          code: (x) => `${FRAG_TOP}
+
+${MAIN_START}
+// grey level = uv.x − ${n(x.k, 2)}: uv.x < ${n(x.k, 2)} → negative → shown as black
+// (the blue strip at the bottom of the demo marks it)
+col = vec3(uv.x - ${f(x.k, 2)});
+${MAIN_END}`,
           after: '<div class="note">Negative numbers are still <b>useful</b> inside the shader (directions, offsets, signed distances). They only get clipped when they become a colour on screen.</div>',
         },
         {
           title: 'Clipping can change the hue!',
           body: `<p>Orange is <code>(1.0, 0.5, 0.0)</code>. Make it "3× brighter":</p>
-<pre class="code">(1.0, 0.5, 0.0) * 3.0 = (3.0, 1.5, 0.0)
+<pre class="math">(1.0, 0.5, 0.0) × 3.0 = (3.0, 1.5, 0.0)
 on screen → (1.0, 1.0, 0.0)  = YELLOW!</pre>
 <p>Each channel is clipped separately, so the <b>ratio</b> between channels breaks and the colour shifts. This is why over-bright fire turns yellow-white.</p>`,
           controls: [{ name: 'k', label: 'brightness ×', min: 0.5, max: 4, step: 0.1, value: 1 }],
           shader: (x) => ({ frag: 'col = vec3(1.0, 0.5, 0.0) * uK;', uniforms: { uK: x.k } }),
-          code: (x) => { const r = G.mul([1, 0.5, 0], x.k); return `col = vec3(1.0, 0.5, 0.0) * ${f(x.k, 1)};\n// value: (${n(r[0], 2)}, ${n(r[1], 2)}, 0)\n// shown: (${n(Math.min(1, r[0]), 2)}, ${n(Math.min(1, r[1]), 2)}, 0)`; },
+          code: (x) => `${MAIN}
+// orange (1.0, 0.5, 0.0) made ${n(x.k, 1)}× brighter
+vec3 col = vec3(1.0, 0.5, 0.0) * ${f(x.k, 1)};
+${MAIN_END}`,
+          mathLabel: WORKED,
+          math: (x) => { const r = G.mul([1, 0.5, 0], x.k); return `value = (${n(r[0], 2)}, ${n(r[1], 2)}, 0)
+shown = (${n(Math.min(1, r[0]), 2)}, ${n(Math.min(1, r[1]), 2)}, 0)   each channel clipped to 0..1`; },
           after: '<div class="tip">HDR rendering keeps values above 1 in float buffers, then a <b>tone mapper</b> squeezes them back into 0..1 gracefully. That\'s how bloom knows what\'s "really bright".</div>',
         },
         {
           title: 'clamp and saturate',
           body: `<p>You can clip on purpose, anywhere in your maths:</p>
-<pre class="code">clamp(x, 0.0, 1.0)   // GLSL
-saturate(x)          // HLSL / Unreal / Unity – same thing</pre>
+<pre class="code">// keep x in 0..1: below 0 → 0, above 1 → 1
+float keep01(float x) {
+  // clamp(value, min, max) is built in to GLSL
+  return clamp(x, 0.0, 1.0);
+}</pre>
+<pre class="code" data-lang="HLSL · Unity / Unreal">// the same thing in HLSL (Unity / Unreal)
+float keep01(float x) {
+  // saturate(x) is built in: identical to clamp(x, 0.0, 1.0)
+  return saturate(x);
+}</pre>
 <p>Use it to keep masks and blend factors in 0..1, so <code>mix()</code> and multiplies behave. Drag the limits:</p>`,
           controls: [
             { name: 'lo', label: 'min', min: -0.5, max: 0.5, step: 0.05, value: 0 },
             { name: 'hi', label: 'max', min: 0.5, max: 1.5, step: 0.05, value: 1 },
           ],
           graph: { fns: (x) => [{ f: (t) => t, color: '#4a4f63', dash: [4, 4], label: 'x' }, { f: (t) => G.clamp(t, x.lo, x.hi), label: 'clamp(x, min, max)', color: '#ffd479' }], opts: { xmin: -1, xmax: 2, ymin: -1, ymax: 2 } },
-          code: (x) => `y = clamp(x, ${f(x.lo, 2)}, ${f(x.hi, 2)});\n// below ${n(x.lo, 2)} → ${n(x.lo, 2)},  above ${n(x.hi, 2)} → ${n(x.hi, 2)}`,
+          code: (x) => `// cut x to the range ${n(x.lo, 2)}..${n(x.hi, 2)} (the yellow line in the graph)
+float limit(float x) {
+  // below ${n(x.lo, 2)} → ${n(x.lo, 2)}, above ${n(x.hi, 2)} → ${n(x.hi, 2)}, in between: unchanged
+  return clamp(x, ${f(x.lo, 2)}, ${f(x.hi, 2)});
+}`,
           after: '<div class="tip">GLSL has no built-in <code>saturate</code> (this app adds one for convenience). On many GPUs saturate is <b>free</b> — it\'s a flag on the previous instruction.</div>',
         },
         {
@@ -678,7 +825,15 @@ saturate(x)          // HLSL / Unreal / Unity – same thing</pre>
           title: 'Grey = one number',
           body: `<p>To make an image greyscale, squash the 3 channels into <b>one brightness number</b>, then put it in all three: <code>vec3(b)</code>.</p>
 <p>The obvious way: the <b>average</b>.</p>
-<pre class="code">float b = (c.r + c.g + c.b) / 3.0;
+<pre class="code">${FRAG_TOP}
+${PHOTO}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// brightness = the average of red, green and blue
+float b = (c.r + c.g + c.b) / 3.0;
+// the same number in all three channels = a grey
 col = vec3(b);</pre>`,
           shaders: [
             { spec: { frag: GREY_SRC + 'col = c;', textures: { uTex: 'photo' } }, label: 'original' },
@@ -690,7 +845,7 @@ col = vec3(b);</pre>`,
           title: 'Our eyes aren\'t fair',
           body: `<p>Human eyes are <b>much</b> more sensitive to green than to blue. Pure green looks bright; pure blue looks dark — even though both are "one lamp at full".</p>
 <p>So a better greyscale gives each channel a <b>weight</b>: lots of green, some red, a little blue. This is called <b>luminance</b> (or luma):</p>
-<pre class="code">luma = 0.2126*r + 0.7152*g + 0.0722*b</pre>
+<pre class="math">luma = 0.2126 × r + 0.7152 × g + 0.0722 × b</pre>
 <div class="note">The weights add up to 1.0, so white (1,1,1) still gives 1.</div>`,
           shaders: [
             { spec: { frag: GREY_SRC + 'col = vec3((c.r + c.g + c.b) / 3.0);', textures: { uTex: 'photo' } }, label: 'average' },
@@ -700,7 +855,10 @@ col = vec3(b);</pre>`,
         {
           title: 'A weighted sum = dot()',
           body: `<p>"Multiply each channel by a weight and add them up" is exactly what <code>dot()</code> does. That's why you see:</p>
-<pre class="code">float l = dot(c, vec3(0.2126, 0.7152, 0.0722));</pre>
+<pre class="code">// any colour, e.g. a minty green
+vec3 c = vec3(0.2, 0.8, 0.4);
+// weighted sum: c.r × 0.2126 + c.g × 0.7152 + c.b × 0.0722
+float l = dot(c, vec3(0.2126, 0.7152, 0.0722));</pre>
 <p>Move the colour sliders and follow the numbers:</p>`,
           controls: [
             { name: 'r', label: 'r', min: 0, max: 1, step: 0.05, value: 0.2 },
@@ -708,18 +866,40 @@ col = vec3(b);</pre>`,
             { name: 'b', label: 'b', min: 0, max: 1, step: 0.05, value: 0.4 },
           ],
           shader: (x) => ({ frag: 'col = uv.x < 0.5 ? uC : vec3(luma(uC));', uniforms: { uC: [x.r, x.g, x.b] } }),
-          code: (x) => `dot(vec3(${n(x.r, 2)}, ${n(x.g, 2)}, ${n(x.b, 2)}), vec3(0.2126, 0.7152, 0.0722))\n= ${n(x.r, 2)}×0.2126 + ${n(x.g, 2)}×0.7152 + ${n(x.b, 2)}×0.0722\n= ${n(0.2126 * x.r, 3)} + ${n(0.7152 * x.g, 3)} + ${n(0.0722 * x.b, 3)}\n= ${n(luma709([x.r, x.g, x.b]), 3)}`,
+          mathLabel: WORKED,
+          math: (x) => `dot((${n(x.r, 2)}, ${n(x.g, 2)}, ${n(x.b, 2)}), (0.2126, 0.7152, 0.0722))\n= ${n(x.r, 2)}×0.2126 + ${n(x.g, 2)}×0.7152 + ${n(x.b, 2)}×0.0722\n= ${n(0.2126 * x.r, 3)} + ${n(0.7152 * x.g, 3)} + ${n(0.0722 * x.b, 3)}\n= ${n(luma709([x.r, x.g, x.b]), 3)}`,
           after: '<div class="tip">You\'ll also meet older weights <code>(0.299, 0.587, 0.114)</code> (Rec.601) — same idea. Games often round them to <code>(0.3, 0.6, 0.1)</code>.</div>',
         },
         {
           title: 'Desaturate partly',
           body: `<p>Usually you don't want <i>fully</i> grey. Blend between the grey and the original with <code>mix</code>:</p>
-<pre class="code">float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-col = mix(vec3(l), c, saturation); // 0 = grey, 1 = original</pre>
+<pre class="code">${FRAG_TOP}
+${PHOTO}
+${uniform('float', 'uSaturation', 'how colourful: 0 = grey, 1 = original (a slider)')}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// its perceived brightness (luma)
+float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+// blend: 0 = grey, 1 = original
+col = mix(vec3(l), c, uSaturation);</pre>
 <p>Values above 1 make it <b>more</b> colourful than the original!</p>`,
           controls: [{ name: 's', label: 'saturation', min: 0, max: 2, step: 0.05, value: 0.4 }],
           shader: (x) => ({ frag: 'vec3 c = texture2D(uTex, uv).rgb;\nfloat l = luma(c);\ncol = mix(vec3(l), c, uS);', uniforms: { uS: x.s }, textures: { uTex: 'photo' } }),
-          code: (x) => `col = mix(vec3(l), c, ${f(x.s, 2)});`,
+          code: (x) => `${FRAG_TOP}
+${PHOTO}
+
+${decl('luma')}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// its perceived brightness, from the luma() helper above
+float l = luma(c);
+// blend grey → original by ${n(x.s, 2)} (0 = grey, 1 = original, above 1 = extra colourful)
+col = mix(vec3(l), c, ${f(x.s, 2)});
+${MAIN_END}`,
           after: '<div class="tip">Unreal: <b>Desaturation</b> node (with luminance factors input). Unity Shader Graph: <b>Saturation</b> node.</div>',
         },
       ],
@@ -831,7 +1011,13 @@ col = mix(vec3(l), c, saturation); // 0 = grey, 1 = original</pre>
             { name: 'v', label: 'value', min: 0, max: 1, step: 0.01, value: 1 },
           ],
           shader: (x) => ({ frag: 'col = hsv2rgb(uC);\nif (uv.y < 0.14) col = hsv2rgb(vec3(uv.x, 1.0, 1.0)) * step(0.008, abs(uv.x - uC.x));', uniforms: { uC: [x.h, x.s, x.v] } }),
-          code: (x) => `col = hsv2rgb(vec3(${f(x.h, 2)}, ${f(x.s, 2)}, ${f(x.v, 2)}));\n// → rgb ${nv(hsv2rgb([x.h, x.s, x.v]), 2)}`,
+          code: (x) => `${decl('hsv2rgb')}
+
+${MAIN}
+// hue ${n(x.h, 2)}, saturation ${n(x.s, 2)}, value ${n(x.v, 2)}
+// → converted to RGB ${nv(hsv2rgb([x.h, x.s, x.v]), 2)} for the screen
+vec3 col = hsv2rgb(vec3(${f(x.h, 2)}, ${f(x.s, 2)}, ${f(x.v, 2)}));
+${MAIN_END}`,
         },
         {
           title: 'Hue is a circle',
@@ -839,19 +1025,65 @@ col = mix(vec3(l), c, saturation); // 0 = grey, 1 = original</pre>
 <ul><li>0 → red, 1/6 ≈ 0.17 → yellow, 1/3 ≈ 0.33 → green</li><li>0.5 → cyan, 2/3 ≈ 0.67 → blue, 5/6 ≈ 0.83 → magenta, 1 → red again</li></ul>
 <p>The wheel below shows hue as the angle. Many tools use <b>degrees</b> instead: 0°…360° (hue × 360).</p>`,
           shader: { frag: 'vec2 p = uv - 0.5;\nfloat a = atan(p.y, p.x) / TAU;\nfloat r = length(p);\ncol = hsv2rgb(vec3(fract(a), clamp(r * 2.5, 0.0, 1.0), 1.0)) * step(r, 0.45);' },
-          code: 'float hue = atan(p.y, p.x) / TAU;       // angle → 0..1\ncol = hsv2rgb(vec3(fract(hue), r * 2.5, 1.0)); // centre = white',
+          code: `${FRAG_TOP}
+
+${decl('TAU', 'hsv2rgb')}
+
+${MAIN_START}
+// centre the position: (0, 0) in the middle
+vec2 p = uv - 0.5;
+// the angle around the centre ÷ one full turn → −0.5..0.5
+float hue = atan(p.y, p.x) / TAU;
+// distance from the centre
+float r = length(p);
+// fract() wraps the hue into 0..1; saturation grows from 0 (white) at the centre
+col = hsv2rgb(vec3(fract(hue), clamp(r * 2.5, 0.0, 1.0), 1.0));
+// keep only the disc of radius 0.45; black outside
+col *= step(r, 0.45);
+${MAIN_END}`,
           quiz: { q: 'What colour is hue 0.5?', options: ['Cyan', 'Green', 'Blue', 'Red'], answer: 0, explain: 'Half way round the wheel from red is cyan — its opposite (complementary) colour.' },
         },
         {
           title: 'Hue shifting',
           body: `<p>Add to the hue and wrap with <code>fract()</code>, and every colour rotates around the wheel together:</p>
-<pre class="code">vec3 hsv = rgb2hsv(c);
-hsv.x = fract(hsv.x + shift);
+<pre class="code">${FRAG_TOP}
+${PHOTO}
+${uniform('float', 'uShift', 'how far to turn the hue wheel, 0..1 (a slider)')}
+
+// RGB → (hue, saturation, value); full code in the snippet below
+vec3 rgb2hsv(vec3 c);
+// (hue, saturation, value) → RGB; full code in the snippet below
+vec3 hsv2rgb(vec3 c);
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// the same colour as (hue, saturation, value)
+vec3 hsv = rgb2hsv(c);
+// turn the hue; fract() wraps it back into 0..1
+hsv.x = fract(hsv.x + uShift);
+// back to RGB for the screen
 col = hsv2rgb(hsv);</pre>
 <p><code>fract</code> keeps hue in 0..1 (0.9 + 0.2 = 1.1 → 0.1).</p>`,
           controls: [{ name: 'k', label: 'hue shift', min: 0, max: 1, step: 0.01, value: 0.3 }],
           shader: (x) => ({ defs: RGB2HSV, frag: 'vec3 c = texture2D(uTex, uv).rgb;\nvec3 hsv = rgb2hsv(c);\nhsv.x = fract(hsv.x + uK);\ncol = hsv2rgb(hsv);', uniforms: { uK: x.k }, textures: { uTex: 'photo' } }),
-          code: (x) => `hsv.x = fract(hsv.x + ${f(x.k, 2)});\n// a red pixel (hue 0) becomes hue ${n(x.k, 2)}`,
+          code: (x) => `${FRAG_TOP}
+${PHOTO}
+
+${RGB2HSV_DECL}
+
+${decl('hsv2rgb')}
+
+${MAIN_START}
+// the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// the same colour as (hue, saturation, value)
+vec3 hsv = rgb2hsv(c);
+// turn the hue by ${n(x.k, 2)}: a red pixel (hue 0) becomes hue ${n(x.k, 2)}
+hsv.x = fract(hsv.x + ${f(x.k, 2)});
+// back to RGB for the screen
+col = hsv2rgb(hsv);
+${MAIN_END}`,
           after: '<div class="tip">Unreal: <b>HueShift</b> node. Unity Shader Graph: <b>Hue</b> node (degrees or normalized). Great for colour variations of one texture (enemies, team colours, foliage).</div>',
         },
         {
@@ -860,14 +1092,31 @@ col = hsv2rgb(hsv);</pre>
 <ul><li>Left edge (s = 0): greys</li><li>Bottom (v = 0): black</li><li>Top-right: the pure hue</li></ul>`,
           controls: [{ name: 'h', label: 'hue', min: 0, max: 1, step: 0.01, value: 0.6 }],
           shader: (x) => ({ frag: 'col = hsv2rgb(vec3(uH, uv.x, uv.y));', uniforms: { uH: x.h } }),
-          code: (x) => `col = hsv2rgb(vec3(${f(x.h, 2)}, uv.x, uv.y));\n//              hue    sat    value`,
+          code: (x) => `${FRAG_TOP}
+
+${decl('hsv2rgb')}
+
+${MAIN_START}
+// hue fixed at ${n(x.h, 2)}; saturation = uv.x (grey → vivid, left → right);
+// value = uv.y (black → bright, bottom → top)
+col = hsv2rgb(vec3(${f(x.h, 2)}, uv.x, uv.y));
+${MAIN_END}`,
           quiz: { q: 'What does <code>hsv2rgb(vec3(0.3, 0.0, 1.0))</code> give?', options: ['White', 'Green', 'Black', 'Grey-green'], answer: 0, explain: 'Saturation 0 → no colour at all; value 1 → full brightness → white. Hue doesn\'t matter.' },
         },
         {
           title: 'Rainbows for free',
           body: `<p>Feed something that changes into the hue and you get a rainbow. Here: <code>uv.x</code> plus time.</p>`,
           shader: { frag: 'col = hsv2rgb(vec3(fract(uv.x + uTime * 0.1), 0.8, 1.0));' },
-          code: 'col = hsv2rgb(vec3(fract(uv.x + uTime * 0.1), 0.8, 1.0));',
+          code: `${FRAG_TOP}
+${uniform('float', 'uTime', 'seconds since start (the app sends it every frame)')}
+
+${decl('hsv2rgb')}
+
+${MAIN_START}
+// hue = position across + a slow drift over time; fract() wraps it into 0..1
+// so the rainbow repeats and scrolls. Saturation 0.8, full brightness.
+col = hsv2rgb(vec3(fract(uv.x + uTime * 0.1), 0.8, 1.0));
+${MAIN_END}`,
         },
       ],
       games: [
