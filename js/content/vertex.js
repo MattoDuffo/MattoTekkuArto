@@ -468,7 +468,9 @@ view = inverse(camera transform)  → the world spins by ${(-v.y).toFixed(2)} ra
             { name: 'f', label: 'frequency', min: 1, max: 12, step: 0.1, value: 5 },
           ],
           shader: (v) => ({ ...waveSpec(v.a, v.f), vert: waveVert('x').replace('pos.x * uF', 'pos.x * uF + uTime * 1.5').replace('cos(pos.x * uF)', 'cos(pos.x * uF + uTime * 1.5)') }),
-          code: (v) => `// vertex shader body (runs per vertex)\npos.y += ${f(v.a, 2)} * sin(pos.x * ${f(v.f, 1)} + uTime * 1.5);`,
+          code: (v) => vert(['pos'], U_TIME, `// lift this vertex by a sine wave of its x position;
+// + uTime makes the wave travel
+pos.y += ${f(v.a, 2)} * sin(pos.x * ${f(v.f, 1)} + uTime * 1.5);`),
           after: '<div class="note"><b>Amplitude</b> = how high the waves are. <b>Frequency</b> = how many waves fit across. Adding <code>uTime</code> makes them travel.</div>',
         },
         {
@@ -480,20 +482,28 @@ view = inverse(camera transform)  → the world spins by ${(-v.y).toFixed(2)} ra
             { name: 'w', label: 'wireframe (0/1)', min: 0, max: 1, step: 1, value: 1 },
           ],
           shader: (v) => ({ ...waveSpec(0.15, v.f), wire: v.w > 0.5 }),
-          code: (v) => `pos.y += 0.15 * sin(pos.x * ${f(v.f, 1)});\n// plane: 64 segments across → ${(64 / (v.f * 2 / (2 * Math.PI))).toFixed(1)} segments per wave`,
+          code: (v) => vert(['pos'], null, `// lift this vertex by a sine wave of its x position
+pos.y += 0.15 * sin(pos.x * ${f(v.f, 1)});`),
+          math: (v) => `plane: 2 units wide, 64 segments across
+waves across = ${n(v.f, 1)} × 2 / 2π ≈ ${(v.f * 2 / (2 * Math.PI)).toFixed(1)}
+segments per wave = 64 / ${(v.f * 2 / (2 * Math.PI)).toFixed(1)} ≈ ${(64 / (v.f * 2 / (2 * Math.PI))).toFixed(1)}`,
+          mathLabel: '✏️ Worked numbers',
           after: '<div class="tip">Rule of thumb: you need several vertices per wave. For finer detail use more geometry (or tessellation), or fake it per pixel with a normal map.</div>',
         },
         {
           title: 'Push along the normal',
           body: `<p>"Up" isn't always y. To push a surface <b>outward</b>, move each vertex along its own <b>normal</b>:</p>
-<pre class="code">pos += normal * amount;</pre>
+<pre class="code">${vert(['pos', 'normal'], null, `// push the vertex outward along its normal by 0.1
+pos += normal * 0.1;`)}</pre>
 <p>On a sphere, that inflates or deflates it. Add a sine and you get ripples that follow the surface.</p>`,
           controls: [
             { name: 'a', label: 'amount', min: -0.3, max: 0.3, step: 0.01, value: 0.08 },
             { name: 'k', label: 'ripple frequency', min: 0, max: 20, step: 0.5, value: 10 },
           ],
           shader: (v) => ({ mesh: 'sphere', vert: 'pos += normal * uA * (uK > 0.0 ? sin(pos.y * uK + uTime * 2.0) : 1.0);', frag: FLAT('vec3(0.95, 0.55, 0.35)'), uniforms: { uA: v.a, uK: v.k } }),
-          code: (v) => v.k > 0 ? `pos += normal * ${f(v.a, 2)} * sin(pos.y * ${f(v.k, 1)} + uTime * 2.0);` : `pos += normal * ${f(v.a, 2)};`,
+          code: (v) => v.k > 0 ? vert(['pos', 'normal'], U_TIME, `// push along the normal by a ripple: a sine of the height, moving with time
+pos += normal * ${f(v.a, 2)} * sin(pos.y * ${f(v.k, 1)} + uTime * 2.0);`) : vert(['pos', 'normal'], null, `// push along the normal by a fixed amount (negative = shrink)
+pos += normal * ${f(v.a, 2)};`),
         },
         {
           title: 'Noise terrain',
@@ -504,7 +514,18 @@ view = inverse(camera transform)  → the world spins by ${(-v.y).toFixed(2)} ra
             { name: 's', label: 'noise scale', min: 0.5, max: 4, step: 0.1, value: 1.6 },
           ],
           shader: (v) => ({ mesh: 'plane', vert: 'pos.y += uH * (fbm(pos.xz * uS + 3.0) - 0.5);', frag: 'float t = saturate(P.y * 1.6 + 0.5);\ncol = mix(vec3(0.1, 0.3, 0.6), vec3(0.35, 0.65, 0.3), smoothstep(0.35, 0.45, t));\ncol = mix(col, vec3(0.95), smoothstep(0.7, 0.8, t));\n' + FLAT('col'), uniforms: { uH: v.h, uS: v.s }, camera: { pitch: 0.55, dist: 3.4 } }),
-          code: (v) => `// vertex shader\npos.y += ${f(v.h, 2)} * (fbm(pos.xz * ${f(v.s, 1)} + 3.0) - 0.5);\n// fragment shader: colour from height\nfloat t = P.y * 1.6 + 0.5;  // water → grass → snow`,
+          code: (v) => vert(['pos'], decl('fbm'), `// raise or lower the vertex by fractal noise of its ground position (x, z);
+// − 0.5 → hills AND valleys
+pos.y += ${f(v.h, 2)} * (fbm(pos.xz * ${f(v.s, 1)} + 3.0) - 0.5);`),
+          after: `<p>And the fragment shader colours by height:</p>
+<pre class="code">${frag(varying('vec3', 'vWorld', 'this pixel\'s world position, after displacement (from the vertex shader)'), `// the app calls the world position P
+vec3 P = vWorld;
+// height → 0..1 (low = 0, high = 1), clamped to stay in that range
+float t = clamp(P.y * 1.6 + 0.5, 0.0, 1.0);
+// water blue → grass green around t = 0.4
+col = mix(vec3(0.1, 0.3, 0.6), vec3(0.35, 0.65, 0.3), smoothstep(0.35, 0.45, t));
+// → snow white on the peaks
+col = mix(col, vec3(0.95), smoothstep(0.7, 0.8, t));`)}</pre>`,
           quiz: { q: 'Why does the terrain colour line up with the hills?', options: ['The fragment shader reads P, the world position after displacement', 'The texture was painted to match', 'The CPU sorts the colours'], answer: 0, explain: 'P (vWorld) is computed from the displaced position and interpolated to each pixel.' },
         },
       ],
@@ -630,8 +651,12 @@ view = inverse(camera transform)  → the world spins by ${(-v.y).toFixed(2)} ra
         {
           title: 'Fix 1: use the slope',
           body: `<p>If you know the formula, you know its <b>slope</b> (derivative). For a wave <code>y = A·sin(F·x)</code>:</p>
-<pre class="code">slope = A * F * cos(F * x);          // dy/dx
-normal = normalize(vec3(-slope, 1.0, 0.0));</pre>
+<pre class="code">${vert(['pos', 'normal'], null, `// the wave: y = A·sin(F·x) with A = 0.3, F = 5
+pos.y += 0.3 * sin(pos.x * 5.0);
+// its slope dy/dx = A·F·cos(F·x) (the derivative)
+float slope = 0.3 * 5.0 * cos(pos.x * 5.0);
+// tilt the normal against the slope, then make it unit length
+normal = normalize(vec3(-slope, 1.0, 0.0));`)}</pre>
 <p>Why <code>-slope</code>? A surface rising to the right faces up and to the <b>left</b>. Move the point along the curve: the green arrow is the normal.</p>`,
           controls: [{ name: 'x', label: 'x', min: -1, max: 1, step: 0.01, value: 0.1 }],
           visual: (el, v) => {
@@ -654,11 +679,23 @@ normal = normalize(vec3(-slope, 1.0, 0.0));</pre>
         {
           title: 'Fix 2: ask the neighbours',
           body: `<p>For noise there's no easy formula for the slope. Instead, <b>sample the height a tiny step away</b> in x and z, build two tangent vectors and take their <b>cross product</b>:</p>
-<pre class="code">float h0 = hgt(pos.xz);
+<pre class="code">${vert(['pos', 'normal'], [decl('fbm'), `// the terrain height at a ground position (x, z)
+float hgt(vec2 p) {
+  // half-strength fractal noise
+  return 0.5 * fbm(p * 1.6 + 3.0);
+}`], `// a tiny step for the neighbour samples
+float e = 0.02;
+// the height right here
+float h0 = hgt(pos.xz);
+// the height a tiny step along x
 float hx = hgt(pos.xz + vec2(e, 0.0));
+// the height a tiny step along z
 float hz = hgt(pos.xz + vec2(0.0, e));
-normal = normalize(cross(vec3(0.0, hz - h0, e),
-                         vec3(e,   hx - h0, 0.0)));</pre>
+// move the vertex to its height (− 0.25 recentres the terrain)
+pos.y += h0 - 0.25;
+// two tangents (towards the z and x neighbours) lie on the surface;
+// their cross product points straight out of it
+normal = normalize(cross(vec3(0.0, hz - h0, e), vec3(e, hx - h0, 0.0)));`)}</pre>
 <p>It costs 2 extra noise evaluations per vertex, but works for <i>any</i> displacement.</p>`,
           shaders: [
             { spec: { mesh: 'plane', vdefs: 'float hgt(vec2 p){ return 0.5 * fbm(p * 1.6 + 3.0); }', vert: 'pos.y += hgt(pos.xz) - 0.25;', frag: LIT('vec3(0.55, 0.75, 0.4)'), camera: { pitch: 0.55, dist: 3.4 } }, label: '❌ old normals' },
@@ -668,7 +705,16 @@ normal = normalize(cross(vec3(0.0, hz - h0, e),
         {
           title: 'Fix 3: flat normals per pixel',
           body: `<p>A shortcut in the <b>fragment</b> shader: <code>dFdx(P)</code> and <code>dFdy(P)</code> tell you how the world position changes to the next pixel. Their cross product is the true surface normal of the triangle you're on.</p>
-<pre class="code">vec3 Nf = normalize(cross(dFdx(P), dFdy(P)));</pre>
+<pre class="code">// dFdx / dFdy need this switch in WebGL 1
+#extension GL_OES_standard_derivatives : enable
+
+${frag(varying('vec3', 'vWorld', 'this pixel\'s world position (from the vertex shader)'), `// the app calls the world position P
+vec3 P = vWorld;
+// dFdx / dFdy = how P changes to the next pixel right / up: two directions
+// lying on the triangle, so their cross product is the triangle's normal
+vec3 Nf = normalize(cross(dFdx(P), dFdy(P)));
+// show the normal as a colour (−1..1 → 0..1)
+col = Nf * 0.5 + 0.5;`)}</pre>
 <p>It's always correct, but <b>faceted</b> (one normal per triangle) — perfect for a low-poly style, less so for smooth water.</p>`,
           shader: { mesh: 'sphere', vert: 'pos += normal * 0.12 * sin(pos.y * 9.0 + uTime);', frag: FLAT('vec3(0.95, 0.6, 0.35)'), camera: { spin: 0.3 } },
           quiz: { q: 'You displace a mesh with noise and the lighting looks flat. What\'s the most likely cause?', options: ['The normals were not recomputed after displacement', 'The light is too bright', 'The mesh has too many vertices'], answer: 0, explain: 'The lighting reads the old, undisplaced normals.' },
@@ -784,7 +830,11 @@ normal = vec3(0.0, 0.0, 1.0);`,
             frag: 'col = mix(vec3(0.1, 0.35, 0.1), vec3(0.55, 0.9, 0.35), uv.y);\nif (P.y < -0.88) col = vec3(0.45, 0.3, 0.2);',
             uniforms: { uAmt: v.a, uM: v.m }, camera: { yaw: 0, pitch: 0.05, dist: 2.6 }, bg: [0.12, 0.14, 0.2],
           }),
-          code: (v) => v.m ? `float weight = hgt * hgt;   // 0 at root, 1 at tip\npos.x += ${f(v.a, 2)} * weight * sin(uTime * 2.0);` : `float weight = 1.0;         // no mask: everything moves!\npos.x += ${f(v.a, 2)} * weight * sin(uTime * 2.0);`,
+          code: (v) => vert(['pos', 'uv'], U_TIME, `// height along the blade: 0 at the root, 1 at the tip
+float hgt = uv.y;
+${v.m ? '// the wind mask: stays near 0 at the root, 1 at the tip\nfloat weight = hgt * hgt;' : '// no mask: every vertex gets the full sway, roots too!\nfloat weight = 1.0;'}
+// sway sideways back and forth, scaled by the weight
+pos.x += ${f(v.a, 2)} * weight * sin(uTime * 2.0);`),
           after: '<div class="tip">Trees often use several channels: R = main trunk bend, G = branch flutter phase, B = leaf edge flutter. SpeedTree and Unreal\'s <i>SimpleGrassWind</i> / <i>PivotPainter</i> work this way.</div>',
         },
         {

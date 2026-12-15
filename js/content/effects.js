@@ -1860,7 +1860,7 @@ float id = floor(uv.x * 8.0);`;
 const WIND_H = `// how far up the blade: 0 at the root, 1 at the tip
 float h = uv.y;`;
 const windPhase = (r) => `// a random angle (0..TAU) per blade: the same for all its vertices
-float phase = hash(vec2(id, 7.0)) * TAU * ${f(r, 2)};`;
+float phase = hash(vec2(id, 7.0)) * TAU${r === undefined ? '' : ` * ${f(r, 2)}`};`;
 
 const wind = {
   id: 'effects.wind',
@@ -1929,7 +1929,7 @@ pos.x += sin(uTime * 2.0 + phase) * 0.2 * pow(h, 2.0);`, { fns: ['TAU', 'hash'] 
       shader: (v) => windSpec({ gust: v.g, amp: v.a }),
       code: (v) => vert(`${WIND_ID}
 ${WIND_H}
-${windPhase(1)}
+${windPhase()}
 // bend mask: 0 at the root, 1 at the tip
 float bend = pow(h, 2.0);
 // own sway + a slow gust wave across x, both × the mask

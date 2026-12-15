@@ -1,6 +1,6 @@
 // Topic — Tangent space: what it really is, how the TBN frame is built, converting
 // between spaces, tangent vs object-space maps, and debugging tangent-space bugs.
-import { tf, q, f, v, n, nv, G, h, canvas2d, vectorPlane, arrow } from './_kit.js';
+import { tf, q, f, v, n, nv, G, h, canvas2d, vectorPlane, arrow, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
 
 // ================================================================ helpers
 const rad = (d) => (d * Math.PI) / 180;
@@ -36,6 +36,50 @@ const mesh3d = (frag, mesh = 'torus', extra = {}) => {
   return { mesh, defs: COT + '\n' + defs, frag: `vec3 V = normalize(uCamPos - P);\n${frag}`, ...rest, camera: { yaw: 0.3, pitch: 0.5, dist: mesh === 'torus' ? 2.9 : 3.2, spin: 0, ...(camera || {}) } };
 };
 const ALB = 'vec3(0.85, 0.75, 0.6)';
+
+// ---------------------------------------------------------------- display-only snippet context
+// (never fed to a shader: these build the complete, commented snippets shown in lessons)
+const TBN_TOP = `// ── at the top of the fragment shader ──
+// the surface normal, sent by the vertex shader
+varying vec3 vNormal;
+// this pixel's position in the world, sent by the vertex shader
+varying vec3 vWorld;
+// texture coordinates, sent by the vertex shader
+varying vec2 vUv;
+// the mesh's stored tangent: xyz = direction u grows,
+// w = +1 or −1 (−1 where the UVs are mirrored)
+varying vec4 vTangent;`;
+const TBN_START = `// ── inside main() ──
+// N: unit normal, straight out of the surface
+vec3 N = normalize(vNormal);
+// short name for this pixel's world position
+vec3 P = vWorld;
+// short name for the texture coordinates
+vec2 uv = vUv;
+// T: unit tangent, flat on the surface, the way u grows
+vec3 T = normalize(vTangent.xyz);
+// B: bitangent, the way v grows (w fixes mirrored UVs)
+vec3 B = cross(N, T) * vTangent.w;
+// the colour this pixel will show; starts black
+vec3 col = vec3(0.0);`;
+const CTX = {
+  L: [uniform('vec3', 'uLightDir', 'direction TOWARD the light (set by the app)'),
+    '// unit arrow from this point TOWARD the light\nvec3 L = normalize(uLightDir);'],
+  V: [uniform('vec3', 'uCamPos', 'camera position in the world (set by the app)'),
+    '// unit arrow from this point TOWARD the camera\nvec3 V = normalize(uCamPos - P);'],
+  nm: [uniform('sampler2D', 'uNormalMap', 'the normal map texture (a material setting)'), ''],
+  albedo: ['', "// the surface's own colour (albedo): sandy beige\nvec3 albedo = vec3(0.85, 0.75, 0.6);"],
+};
+/**
+ * Display-only: wrap `body` in a complete, commented mesh fragment shader with the TBN frame.
+ * need: space-separated subset of 'L V nm albedo'; top: extra globals.
+ */
+const tbn = (body, need = '', top = '') => {
+  const ks = ['L', 'V', 'nm', 'albedo'].filter((k) => need.split(' ').includes(k));
+  const g = [TBN_TOP, ...ks.map((k) => CTX[k][0]), top].filter(Boolean);
+  const m = [TBN_START, ...ks.map((k) => CTX[k][1])].filter(Boolean);
+  return `${g.join('\n')}\n\n${m.join('\n')}\n${body}\n${MAIN_END}`;
+};
 
 /** Lit, normal-mapped quad (flat, facing you) with an explicit T and B (GLSL expressions). */
 const flatNm = (st, T, B, L, extra = '') => ({
@@ -120,16 +164,18 @@ export default {
   blurb: 'What "tangent space" really means: the TBN frame, converting spaces, and fixing seams and flips.',
   cheatsheet: `
 <p><b>Tangent space</b> = a little frame glued to each point of a surface: <b>T</b> (tangent) = the direction <b>u grows</b>, <b>B</b> (bitangent) = the direction <b>v grows</b>, <b>N</b> = out of the surface.</p>
-<pre class="code">// tangent → world  (normal maps)
-vec3 n  = texture2D(uNormalMap, uv).xyz * 2.0 - 1.0;
-vec3 Nw = normalize(T * n.x + B * n.y + N * n.z);   // = mat3(T, B, N) * n
+<pre class="code">${tbn(`// tangent → world (normal maps): unpack 0..1 → −1..1
+vec3 n = texture2D(uNormalMap, uv).xyz * 2.0 - 1.0;
+// x along T, y along B, z along N  (= mat3(T, B, N) * n)
+vec3 Nw = normalize(T * n.x + B * n.y + N * n.z);
 
-// world → tangent  (parallax, flow, view vectors)
-vec3 vt = vec3(dot(v, T), dot(v, B), dot(v, N));
+// world → tangent (parallax, flow, view vectors):
+// how far V goes along T, along B, along N
+vec3 Vt = vec3(dot(V, T), dot(V, B), dot(V, N));
 
-// per-vertex tangent tidy-up (Gram–Schmidt) + handedness
-T = normalize(T - N * dot(N, T));
-vec3 B = cross(N, T) * tangent.w;   // w = ±1 (mirrored UVs)</pre>
+// tidy up the interpolated tangent (Gram–Schmidt):
+// remove the part along N, then make it length 1 again
+vec3 Tfix = normalize(T - N * dot(N, T));`, 'V nm')}</pre>
 <p><b>HLSL</b> with <code>float3x3 TBN = float3x3(T, B, N)</code> (rows): <code>mul(n, TBN)</code> = tangent→world, <code>mul(TBN, v)</code> = world→tangent.</p>
 <p><b>Bugs:</b> seam on mirrored UVs → handedness w ignored / tangents not matching the baker (use MikkTSpace everywhere). Lit from the wrong side → green channel convention (Unreal = DirectX Y−, Unity = OpenGL Y+). Everything tilted → imported as sRGB.</p>`,
   concepts: [
@@ -253,7 +299,12 @@ vec2 world = X * local.x + Y * local.y;</pre>`,
 <p>Notice: <b>T always runs the way the grid gets redder</b>, B the way it gets greener — all around the ring.</p>`,
           controls: [{ name: 'm', label: 'view: 0 T · 1 B · 2 N · 3 uv grid', min: 0, max: 3, step: 1, value: 0 }],
           shader: (vv) => mesh3d('mat3 F = cotFrame(N, P, uv);\nvec3 c = uM < 0.5 ? F[0] : uM < 1.5 ? F[1] : F[2];\ncol = uM < 2.5 ? c * 0.5 + 0.5 : texture2D(uG, uv).rgb;', 'torus', { uniforms: { uM: vv.m }, textures: { uG: 'uvgrid' } }),
-          code: (vv) => ['col = T * 0.5 + 0.5;   // tangent: where u grows', 'col = B * 0.5 + 0.5;   // bitangent: where v grows', 'col = N * 0.5 + 0.5;   // normal: out of the surface', 'col = texture2D(uvGrid, uv).rgb;  // red = u, green = v'][vv.m],
+          code: (vv) => tbn([
+            '// tangent (where u grows) as colour: −1..1 squashed into 0..1\ncol = T * 0.5 + 0.5;',
+            '// bitangent (where v grows) as colour: −1..1 squashed into 0..1\ncol = B * 0.5 + 0.5;',
+            '// normal (out of the surface) as colour: −1..1 squashed into 0..1\ncol = N * 0.5 + 0.5;',
+            '// the uv grid texture: red grows with u, green with v\ncol = texture2D(uUvGrid, uv).rgb;'][vv.m], '',
+          vv.m === 3 ? uniform('sampler2D', 'uUvGrid', 'a debug texture showing the uv grid') : ''),
           after: '<div class="tip">💡 Unreal: plug <code>VertexTangentWS * 0.5 + 0.5</code> into Emissive on an unlit debug material. Unity Shader Graph: Tangent Vector node (World) → Remap → Base Color.</div>',
         },
         {
@@ -265,15 +316,29 @@ vec2 world = X * local.x + Y * local.y;</pre>`,
             { spec: (vv) => ({ ...flatNm('rot(uA) * (uv - 0.5) * 2.0 + 0.5', 'vec3(cos(uA), -sin(uA), 0.0)', 'vec3(sin(uA), cos(uA), 0.0)', ldir(90)), uniforms: { uL: ldir(90), uA: rad(vv.a) } }), label: 'T, B follow the UVs ✅' },
             { spec: (vv) => ({ ...flatNm('rot(uA) * (uv - 0.5) * 2.0 + 0.5', 'vec3(1.0, 0.0, 0.0)', 'vec3(0.0, 1.0, 0.0)', ldir(90)), uniforms: { uL: ldir(90), uA: rad(vv.a) } }), label: 'T, B ignore the UVs ❌' },
           ],
-          code: (vv) => `vec2 st = rot(${f(rad(vv.a), 2)}) * (uv - 0.5) * 2.0 + 0.5;\n// the direction in which st.x grows:\nvec3 T = vec3(cos(a), -sin(a), 0.0);\nvec3 B = vec3(sin(a),  cos(a), 0.0);`,
+          code: (vv) => `${FRAG_TOP}
+
+${decl('rot')}
+
+${MAIN_START}
+// the UV rotation from the slider, in radians
+float a = ${f(rad(vv.a), 2)};
+// rotated texture coordinates (around the centre, 2 tiles)
+vec2 st = rot(a) * (uv - 0.5) * 2.0 + 0.5;
+// T: the direction in which st.x (u) grows on the quad
+vec3 T = vec3(cos(a), -sin(a), 0.0);
+// B: the direction in which st.y (v) grows on the quad
+vec3 B = vec3(sin(a), cos(a), 0.0);
+// … then read the normal map at st and light it with T, B
+${MAIN_END}`,
           after: '<div class="note">That\'s the whole definition: <b>T = d(position)/du, B = d(position)/dv</b> — how the surface moves when you step along u or v. Engines compute it from the mesh\'s positions and UVs at import.</div>',
         },
         {
           title: 'Stored per vertex, then tidied up',
           body: `<p>The tangent is computed per vertex at import and stored next to the normal. The GPU then <b>interpolates</b> T and N across each triangle — and the interpolated T is usually <b>no longer exactly at 90°</b> to N.</p>
 <p>The fix (Gram–Schmidt): remove the part of T that points along N, then re-normalize. Tilt T and watch the green "fixed" T stay flat.</p>
-<pre class="code">T = normalize(T - N * dot(N, T));
-vec3 B = cross(N, T) * tangent.w;</pre>`,
+<pre class="math">T = normalize(T − N × dot(N, T))
+B = cross(N, T) × w</pre>`,
           controls: [{ name: 't', label: 'how much T leans toward N (°)', min: -60, max: 60, step: 5, value: 25 }],
           visual: gramVisual,
           after: '<div class="note">Usually only T and N are stored; <b>B is rebuilt</b> with a cross product. That saves memory — but needs one extra number, <code>w</code> (next slide).</div>',
@@ -384,16 +449,23 @@ vec3 B = cross(N, T) * tangent.w;</pre>`,
         {
           title: 'Tangent → world: build it from the frame',
           body: `<p>A normal-map texel says "tilt this much along T, this much along B, this much out along N". So the world normal is just that recipe:</p>
-<pre class="code">vec3 n  = texture2D(uNormalMap, uv).xyz * 2.0 - 1.0;
-vec3 Nw = normalize(T * n.x + B * n.y + N * n.z);
-// same thing as a matrix: mat3(T, B, N) * n</pre>
+<pre class="math">n  = (map colour) × 2 − 1
+Nw = normalize(T × n.x + B × n.y + N × n.z)
+   = mat3(T, B, N) × n          (the same thing, as a matrix)</pre>
 <p>Move the light around the ring. Every bump is lit correctly, even though the surface faces a different way at each point.</p>`,
           controls: [
             { name: 'a', label: 'light angle (°)', min: 0, max: 360, step: 10, value: 60 },
             { name: 'k', label: 'bump strength', min: 0, max: 2, step: 0.1, value: 1 },
           ],
           shader: (vv) => mesh3d(`vec3 nt = texture2D(uNm, uv * vec2(8.0, 2.0)).xyz * 2.0 - 1.0;\nnt.xy *= uK;\nmat3 F = cotFrame(N, P, uv * vec2(8.0, 2.0));\nvec3 Nw = normalize(F * nt);\ncol = ${ALB} * (0.08 + max(dot(Nw, uL), 0.0));`, 'torus', { uniforms: { uL: ldir(vv.a, 0.5), uK: vv.k }, textures: { uNm: 'normalmap' } }),
-          code: (vv) => `vec3 n = texture2D(uNormalMap, uv).xyz * 2.0 - 1.0;\nn.xy *= ${f(vv.k, 1)};\nvec3 Nw = normalize(T * n.x + B * n.y + N * n.z);\ncol = albedo * max(dot(Nw, L), 0.0);`,
+          code: (vv) => tbn(`// unpack the map: 0..1 colour → −1..1 tangent-space normal
+vec3 n = texture2D(uNormalMap, uv).xyz * 2.0 - 1.0;
+// bump strength (slider): tilt more / less
+n.xy *= ${f(vv.k, 1)};
+// into the world: n.x along T, n.y along B, n.z along N
+vec3 Nw = normalize(T * n.x + B * n.y + N * n.z);
+// light with the bumpy world normal
+col = albedo * max(dot(Nw, L), 0.0);`, 'L nm albedo'),
         },
         {
           title: 'Same map, any surface, any rotation',
@@ -406,7 +478,7 @@ vec3 Nw = normalize(T * n.x + B * n.y + N * n.z);
         {
           title: 'World → tangent: dot with each axis',
           body: `<p>Sometimes you need the opposite: take a world vector (the view direction, a light, wind) and ask "what is it <b>relative to this spot of surface</b>?"</p>
-<pre class="code">vec3 vt = vec3(dot(v, T), dot(v, B), dot(v, N));</pre>
+<pre class="math">vt = ( dot(v, T),  dot(v, B),  dot(v, N) )</pre>
 <p>Same trick as the 2D frame: project onto each axis. It works because T, B, N are orthonormal (that's why we tidied them up!). In matrix terms it's the <b>transpose</b> of the TBN matrix.</p>
 <div class="tip">💡 GLSL ES 1.00 has no <code>transpose()</code> — just write the three dots. In HLSL with <code>float3x3 TBN = float3x3(T, B, N)</code> (rows): <code>mul(TBN, v)</code> = world→tangent and <code>mul(n, TBN)</code> = tangent→world. Swapping those is a classic bug.</div>`,
           quiz: { q: 'On flat ground, T = (1,0,0), B = (0,0,−1), N = (0,1,0). The sun direction is (0, 1, 0). In tangent space it is…', options: ['(0, 0, 1)', '(0, 1, 0)', '(1, 0, 0)'], answer: 0, explain: 'dot with T = 0, with B = 0, with N = 1. The sun is straight "out of the surface" → tangent-space z.' },
@@ -416,7 +488,17 @@ vec3 Nw = normalize(T * n.x + B * n.y + N * n.z);
           body: `<p>Parallax mapping shifts the uv to fake depth: raised bricks slide toward you as you look across them. The shift depends on the <b>view direction in tangent space</b> — how much the camera looks along u and v.</p>`,
           controls: [{ name: 'k', label: 'parallax depth', min: 0, max: 0.12, step: 0.01, value: 0.06 }],
           shader: (vv) => mesh3d(`vec2 st = uv * 2.0;\nmat3 F = cotFrame(N, P, st);\nvec3 Vt = vec3(dot(V, F[0]), dot(V, F[1]), dot(V, F[2]));\nfloat hgt = luma(texture2D(uBr, st).rgb);\nst += Vt.xy / max(Vt.z, 0.2) * (hgt - 0.5) * uK;\ncol = texture2D(uBr, st).rgb * (0.35 + 0.65 * max(dot(N, normalize(vec3(0.4, 1.0, 0.3))), 0.0));`, 'plane', { uniforms: { uK: vv.k }, textures: { uBr: 'brick' }, camera: { yaw: 0.4, pitch: 0.45, dist: 2.4 } }),
-          code: (vv) => `vec3 Vt = vec3(dot(V, T), dot(V, B), dot(V, N));   // view dir in tangent space\nfloat h = heightMap(uv);\nuv += Vt.xy / Vt.z * (h - 0.5) * ${f(vv.k, 2)};`,
+          code: (vv) => tbn(`// the view direction in tangent space (along u, along v, out)
+vec3 Vt = vec3(dot(V, T), dot(V, B), dot(V, N));
+// how raised this texel is, 0..1
+float h = texture2D(uHeightMap, uv).r;
+// slide the uv along the view: raised parts shift toward you
+// (depth slider; max() avoids dividing by ~0 at grazing angles)
+uv += Vt.xy / max(Vt.z, 0.2) * (h - 0.5) * ${f(vv.k, 2)};
+// read the colour texture at the shifted uv
+col = texture2D(uColorMap, uv).rgb;`, 'V', [
+  uniform('sampler2D', 'uHeightMap', 'height texture: white = raised (a material setting)'),
+  uniform('sampler2D', 'uColorMap', 'the colour texture (a material setting)')].join('\n')),
           after: '<div class="note">Other "world → tangent" uses: flow maps and anisotropic highlights (they compare world vectors with the surface directions), and tangent-space lighting on old mobile GPUs.</div>',
         },
         {
@@ -508,10 +590,20 @@ vec3 Nw = normalize(T * n.x + B * n.y + N * n.z);
         },
         {
           title: 'Two channels are enough',
-          body: `<p>A tangent-space normal has length 1 and never points <i>into</i> the surface, so z is always positive. Store x and y, rebuild z:</p>
-<pre class="code">vec2 xy = texture2D(uNormalMap, uv).rg * 2.0 - 1.0;
-float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));</pre>
+          body: `<p>A tangent-space normal has length 1 and never points <i>into</i> the surface, so z is always positive. Store x and y, rebuild z (code below).</p>
 <p>Left: the full map. Right: z thrown away and rebuilt — identical.</p>`,
+          code: `${FRAG_TOP}
+${uniform('sampler2D', 'uNormalMap', 'the normal map texture (a material setting)')}
+
+${MAIN_START}
+// only red and green are stored: unpack them to −1..1
+vec2 xy = texture2D(uNormalMap, uv).rg * 2.0 - 1.0;
+// length 1 means x² + y² + z² = 1, and z is never negative
+// (max() guards against tiny rounding errors)
+float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));
+// pack the rebuilt normal back into a colour to show it
+col = vec3(xy, z) * 0.5 + 0.5;
+${MAIN_END}`,
           shaders: [
             { spec: { frag: 'col = texture2D(uNm, uv).rgb;', textures: { uNm: 'normalmap' } }, label: 'stored rgb' },
             { spec: { frag: 'vec2 xy = texture2D(uNm, uv).rg * 2.0 - 1.0;\nfloat z = sqrt(max(0.0, 1.0 - dot(xy, xy)));\ncol = vec3(xy, z) * 0.5 + 0.5;', textures: { uNm: 'normalmap' } }, label: 'rg only, z rebuilt' },
@@ -520,12 +612,20 @@ float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));</pre>
         },
         {
           title: 'Beyond normal maps: anisotropic highlights',
-          body: `<p>Brushed metal and hair have a highlight stretched <b>across</b> the grooves. The grooves run along the surface — so the shader uses the <b>tangent</b> instead of the normal:</p>
-<pre class="code">vec3 H = normalize(L + V);
-float th = dot(T, H);
-float spec = pow(sqrt(1.0 - th * th), power);   // Kajiya–Kay style</pre>
+          body: `<p>Brushed metal and hair have a highlight stretched <b>across</b> the grooves. The grooves run along the surface — so the shader uses the <b>tangent</b> instead of the normal (code below, Kajiya–Kay style).</p>
 <p>Rotate the groove direction inside the tangent plane (mixing T and B).</p>`,
           controls: [{ name: 'a', label: 'groove direction (° from T toward B)', min: 0, max: 180, step: 5, value: 0 }],
+          code: (vv) => tbn(`// groove direction: T turned ${vv.a}° toward B, in the surface
+vec3 Ta = normalize(cos(${f(rad(vv.a), 2)}) * T + sin(${f(rad(vv.a), 2)}) * B);
+// the direction halfway between light and eye
+vec3 H = normalize(L + V);
+// cos of the angle between the groove and H
+float th = dot(Ta, H);
+// sin of that angle: 1 when H is across the groove;
+// the power (60) makes the highlight a thin streak
+float spec = pow(sqrt(max(0.0, 1.0 - th * th)), 60.0);
+// dark metal, lit a little + the white streak
+col = vec3(0.25, 0.27, 0.3) * (0.2 + max(dot(N, L), 0.0)) + vec3(0.9) * spec;`, 'L V'),
           shader: (vv) => mesh3d('mat3 F = cotFrame(N, P, uv);\nvec3 Ta = normalize(cos(uA) * F[0] + sin(uA) * F[1]);\nvec3 L = normalize(vec3(0.5, 0.8, 0.6));\nvec3 H = normalize(L + V);\nfloat th = dot(Ta, H);\nfloat sp = pow(sqrt(max(0.0, 1.0 - th * th)), 60.0);\ncol = vec3(0.25, 0.27, 0.3) * (0.2 + max(dot(N, L), 0.0)) + vec3(0.9) * sp;', 'torus', { uniforms: { uA: rad(vv.a) } }),
           after: '<div class="note">Hair cards in Unreal and Unity use the same idea: the tangent tells the shader which way the strands run. A <b>flow/tangent map</b> can bend that direction per pixel.</div>',
         },
