@@ -92,8 +92,6 @@ export function renderDemo(host, s) {
   }
   if (s.graph) { graphEl = graph(dyn(s.graph.fns), dyn(s.graph.opts) || {}, 320); host.append(graphEl); }
   if (s.visual) { visualHost = h('div'); host.append(visualHost); s.visual(visualHost, vals); }
-  if (s.math) { mathHost = h('div'); mathHost.append(mathBlock(dyn(s.math), s.mathLabel)); host.append(mathHost); }
-  if (s.code) { codeHost = h('div'); codeHost.append(codeBlock(dyn(s.code), 'wrap', s.codeLang)); host.append(codeHost); }
   for (const ct of s.controls || []) {
     host.append(slider(ct, (v) => {
       vals[ct.name] = v;
@@ -105,6 +103,10 @@ export function renderDemo(host, s) {
       if (visualHost) { visualHost.innerHTML = ''; s.visual(visualHost, vals); }
     }));
   }
+  // Maths and code go under the sliders, so the sliders stay right next to the
+  // picture they change (a long snippet in between would push it off screen).
+  if (s.math) { mathHost = h('div'); mathHost.append(mathBlock(dyn(s.math), s.mathLabel)); host.append(mathHost); }
+  if (s.code) { codeHost = h('div'); codeHost.append(codeBlock(dyn(s.code), 'wrap', s.codeLang)); host.append(codeHost); }
 }
 
 function quiz(q) {
