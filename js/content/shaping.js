@@ -630,7 +630,17 @@ ${MAIN_END}`,
             { spec: { frag: 'float d = length(uv - 0.5);\ncol = vec3(1.0 - step(0.3, d));' }, label: 'step' },
             { spec: (v) => ({ frag: 'float d = length(uv - 0.5);\ncol = vec3(1.0 - smoothstep(0.3 - uW, 0.3 + uW, d));', uniforms: { uW: v.w } }), label: 'smoothstep' },
           ],
-          code: (v) => `float d = length(uv - 0.5);  // distance to centre\n// hard:\ncol = vec3(1.0 - step(0.3, d));\n// soft:\ncol = vec3(1.0 - smoothstep(${f(0.3 - v.w, 3)}, ${f(0.3 + v.w, 3)}, d));`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// this pixel's distance to the centre
+float d = length(uv - 0.5);
+// hard edge (left): 1 inside radius 0.3, 0 outside
+col = vec3(1.0 - step(0.3, d));
+// soft edge (right, replaces the line above):
+// fades from 1 to 0 between radius ${f(0.3 - v.w, 3)} and ${f(0.3 + v.w, 3)}
+col = vec3(1.0 - smoothstep(${f(0.3 - v.w, 3)}, ${f(0.3 + v.w, 3)}, d));
+${MAIN_END}`,
         },
         {
           title: 'smoothstep(edge0, edge1, x)',
@@ -643,16 +653,25 @@ ${MAIN_END}`,
           ],
           shader: (v) => plotSpec('smoothstep(uA, uB, x)', { uA: v.a, uB: v.b }),
           graph: { fns: (v) => [{ f: ssJs(v.a, v.b), label: 'smoothstep' }], opts: (v) => ({ ...GR, vlines: [{ x: v.a, color: '#6bdfff', label: 'e0' }, { x: v.b, color: '#ff7ab2', label: 'e1' }] }) },
-          code: (v) => `col = vec3(smoothstep(${f(v.a, 2)}, ${f(v.b, 2)}, uv.x));\n// black left of ${n(v.a, 2)}, white right of ${n(v.b, 2)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// black left of ${n(v.a, 2)}, white right of ${n(v.b, 2)}, a smooth ramp between
+col = vec3(smoothstep(${f(v.a, 2)}, ${f(v.b, 2)}, uv.x));
+${MAIN_END}`,
         },
         {
           title: 'What happens inside',
           body: `<p>smoothstep does two things:</p>
-<pre class="code">// 1. where am I between the edges? (0..1)
-float t = (x - e0) / (e1 - e0);
-t = clamp(t, 0.0, 1.0);
-// 2. bend the straight line into an S
-return t * t * (3.0 - 2.0 * t);</pre>
+<pre class="code">// smoothstep written out by hand (GLSL already has it built in)
+float mySmoothstep(float e0, float e1, float x) {
+  // 1. where is x between the edges? 0 at e0, 1 at e1
+  float t = (x - e0) / (e1 - e0);
+  // keep it inside 0..1 (flat before e0 and after e1)
+  t = clamp(t, 0.0, 1.0);
+  // 2. bend the straight line into an S with flat ends
+  return t * t * (3.0 - 2.0 * t);
+}</pre>
 <p>Step 1 is a straight ramp (blue). Step 2 makes the <b>ends flat</b> (yellow), so there's no visible crease where the ramp starts and stops.</p>
 <p>Drag x and watch both numbers.</p>`,
           controls: [{ name: 'x', label: 'x', min: 0, max: 1, step: 0.01, value: 0.35 }],
@@ -660,20 +679,33 @@ return t * t * (3.0 - 2.0 * t);</pre>
             fns: [{ f: ssJs(0.2, 0.8), label: 'smoothstep(0.2, 0.8, x)' }, { f: (x) => G.clamp((x - 0.2) / 0.6, 0, 1), label: 't (straight)', color: '#6bdfff', dash: [5, 4] }],
             opts: (v) => ({ ...GR, points: [{ x: v.x, y: G.smoothstep(0.2, 0.8, v.x), color: '#ffd479' }, { x: v.x, y: G.clamp((v.x - 0.2) / 0.6, 0, 1), color: '#6bdfff' }], vlines: [{ x: v.x, color: '#6c7289' }] }),
           },
-          code: (v) => { const t = G.clamp((v.x - 0.2) / 0.6, 0, 1); return `// smoothstep(0.2, 0.8, ${n(v.x, 2)})\nt = (${n(v.x, 2)} - 0.2) / 0.6 → clamped ${n(t, 3)}\ns = t*t*(3 - 2t) = ${n(t * t * (3 - 2 * t), 3)}`; },
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => { const t = G.clamp((v.x - 0.2) / 0.6, 0, 1); return `smoothstep(0.2, 0.8, ${n(v.x, 2)}):
+t = (${n(v.x, 2)} − 0.2) / 0.6 → clamped to 0..1: ${n(t, 3)}
+s = t · t · (3 − 2t) = ${n(t * t * (3 - 2 * t), 3)}`; },
           after: '<div class="note">Key fact: exactly halfway between the edges, t = 0.5 and the result is <b>0.5</b>. At a quarter, it is only 0.156 (the S starts slowly).</div>',
         },
         {
           title: 'Think "centre and width"',
           body: `<p>Artists usually think: "edge <b>here</b>, this <b>soft</b>". Write it as:</p>
-<pre class="code">smoothstep(c - w, c + w, x)</pre>
+<pre class="code">// a soft edge at c that spreads w to each side
+float softEdge(float c, float w, float x) {
+  // starts rising at c − w, is 0.5 at c, reaches 1 at c + w
+  return smoothstep(c - w, c + w, x);
+}</pre>
 <p><code>c</code> is where the value is 0.5, <code>w</code> is how far the blur spreads each way. As w → 0 it turns into a step.</p>`,
           controls: [
             { name: 'c', label: 'centre c', min: 0, max: 1, step: 0.01, value: 0.5 },
             { name: 'w', label: 'width w', min: 0.005, max: 0.5, step: 0.005, value: 0.15 },
           ],
           shader: (v) => plotSpec('smoothstep(uC - uW, uC + uW, x)', { uC: v.c, uW: v.w }),
-          code: (v) => `col = vec3(smoothstep(${f(v.c, 2)} - ${f(v.w, 3)}, ${f(v.c, 2)} + ${f(v.w, 3)}, uv.x));\n// = smoothstep(${n(v.c - v.w, 3)}, ${n(v.c + v.w, 3)}, uv.x)`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// edge centred at ${n(v.c, 2)}, spreading ${n(v.w, 3)} each way:
+// the same as smoothstep(${f(v.c - v.w, 3)}, ${f(v.c + v.w, 3)}, uv.x)
+col = vec3(smoothstep(${f(v.c, 2)} - ${f(v.w, 3)}, ${f(v.c, 2)} + ${f(v.w, 3)}, uv.x));
+${MAIN_END}`,
         },
         {
           title: 'Going down instead of up',
@@ -685,13 +717,21 @@ return t * t * (3.0 - 2.0 * t);</pre>
           ],
           shader: (v) => plotSpec('1.0 - smoothstep(uA, uB, x)', { uA: v.a, uB: v.b }),
           graph: { fns: (v) => [{ f: ssJs(v.a, v.b), label: 'smoothstep(a,b,x)', color: '#6c7289', dash: [4, 4] }, { f: (x) => 1 - G.smoothstep(v.a, v.b, x), label: '1 − smoothstep' }], opts: GR },
-          code: (v) => `col = vec3(1.0 - smoothstep(${f(v.a, 2)}, ${f(v.b, 2)}, uv.x));\n// white on the left, fading out between ${n(v.a, 2)} and ${n(v.b, 2)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// flipped ramp: white on the left, fading out between ${n(v.a, 2)} and ${n(v.b, 2)}
+col = vec3(1.0 - smoothstep(${f(v.a, 2)}, ${f(v.b, 2)}, uv.x));
+${MAIN_END}`,
         },
         {
           title: 'A soft band',
           body: `<p>Same trick as with step: one smoothstep going up minus one going up later = a soft band.</p>
-<pre class="code">smoothstep(a - w, a, x)
-  - smoothstep(b, b + w, x)</pre>
+<pre class="code">// a soft band: 1 between a and b, fading out over w on each side
+float softBand(float a, float b, float w, float x) {
+  // a ramp that finishes at a, minus a ramp that starts at b
+  return smoothstep(a - w, a, x) - smoothstep(b, b + w, x);
+}</pre>
 <p>This is how you make soft stripes, glowing scan lines, or a soft ring (use a distance as x).</p>`,
           controls: [
             { name: 'a', label: 'a', min: 0, max: 1, step: 0.01, value: 0.35 },
@@ -699,7 +739,18 @@ return t * t * (3.0 - 2.0 * t);</pre>
             { name: 'w', label: 'softness w', min: 0.005, max: 0.3, step: 0.005, value: 0.08 },
           ],
           shader: (v) => plotSpec('smoothstep(uA - uW, uA, x) - smoothstep(uB, uB + uW, x)', { uA: v.a, uB: v.b, uW: v.w }),
-          code: (v) => `float band = smoothstep(${f(v.a - v.w, 3)}, ${f(v.a, 2)}, uv.x)\n           - smoothstep(${f(v.b, 2)}, ${f(v.b + v.w, 3)}, uv.x);`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// rises 0 → 1 between ${f(v.a - v.w, 3)} and ${f(v.a, 2)}
+float up = smoothstep(${f(v.a - v.w, 3)}, ${f(v.a, 2)}, uv.x);
+// rises 0 → 1 between ${f(v.b, 2)} and ${f(v.b + v.w, 3)}
+float off = smoothstep(${f(v.b, 2)}, ${f(v.b + v.w, 3)}, uv.x);
+// first minus second: 1 only between them, soft on both sides
+float band = up - off;
+// show the band as brightness
+col = vec3(band);
+${MAIN_END}`,
           quiz: { q: 'What is <code>smoothstep(0.2, 0.6, 0.4)</code>?', options: ['0.5', '0.4', '0.2'], answer: 0, explain: '0.4 is exactly halfway between 0.2 and 0.6, so t = 0.5, and the S-curve gives 0.5 at its middle.' },
         },
       ],
@@ -815,7 +866,17 @@ return t * t * (3.0 - 2.0 * t);</pre>
             { spec: { frag: 'float y = uv.x * 3.0 - 1.0;\ncol = vec3(y * 0.5);' }, label: 'y * 0.5' },
             { spec: { frag: 'float y = uv.x * 3.0 - 1.0;\ncol = vec3(clamp(y, 0.0, 1.0) * 0.5);' }, label: 'clamp(y, 0, 1) * 0.5' },
           ],
-          code: 'float y = uv.x * 3.0 - 1.0;          // -1 .. 2\ncol = vec3(y * 0.5);                 // -0.5 .. 1 → reaches white!\ncol = vec3(clamp(y, 0.0, 1.0) * 0.5); // 0 .. 0.5 → max mid-grey',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// runs from −1 (left edge) to 2 (right edge)
+float y = uv.x * 3.0 - 1.0;
+// left: halve the raw value → −0.5 .. 1, still reaches white!
+col = vec3(y * 0.5);
+// right (replaces the line above): clamp to 0..1 first,
+// then halve → 0 .. 0.5, never brighter than mid-grey
+col = vec3(clamp(y, 0.0, 1.0) * 0.5);
+${MAIN_END}`,
         },
         {
           title: 'clamp(x, lo, hi)',
@@ -827,12 +888,17 @@ return t * t * (3.0 - 2.0 * t);</pre>
           ],
           shader: (v) => plotSpec('clamp(x, uL, uH)', { uL: v.lo, uH: v.hi }),
           graph: { fns: (v) => [{ f: (x) => G.clamp(x, v.lo, v.hi), label: 'clamp(x, lo, hi)' }, { f: (x) => x, color: '#6c7289', dash: [4, 4] }], opts: (v) => ({ ...GR, hlines: [{ y: v.lo, color: '#6bdfff' }, { y: v.hi, color: '#ff7ab2' }] }) },
-          code: (v) => `col = vec3(clamp(uv.x, ${f(v.lo, 2)}, ${f(v.hi, 2)}));\n// left part stuck at ${n(v.lo, 2)}, right part stuck at ${n(v.hi, 2)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// the ramp uv.x, but never below ${n(v.lo, 2)} and never above ${n(v.hi, 2)}
+col = vec3(clamp(uv.x, ${f(v.lo, 2)}, ${f(v.hi, 2)}));
+${MAIN_END}`,
         },
         {
           title: 'saturate = clamp to 0..1',
           body: `<p>Clamping to 0..1 is so common it has its own name: <b>saturate</b>.</p>
-<pre class="code">saturate(x) == clamp(x, 0.0, 1.0)</pre>
+<pre class="code">${decl('saturate')}</pre>
 <p>HLSL (Unity, Unreal) has <code>saturate</code> built in. GLSL doesn't — this app defines it for you; in plain GLSL write <code>clamp(x, 0.0, 1.0)</code>.</p>
 <div class="tip">💡 Use it before anything that misbehaves outside 0..1: <code>pow</code> (negatives → NaN), <code>mix</code> factors (extrapolate), colour outputs feeding blending/bloom. On many GPUs saturate is free — a modifier on the previous instruction.</div>`,
           controls: [{ name: 'k', label: 'multiplier', min: 0.5, max: 4, step: 0.05, value: 2.5 }],
@@ -840,7 +906,17 @@ return t * t * (3.0 - 2.0 * t);</pre>
             { spec: (v) => plotSpec('x * uK - 0.5', { uK: v.k }), label: 'raw: x·k − 0.5' },
             { spec: (v) => plotSpec('saturate(x * uK - 0.5)', { uK: v.k }), label: 'saturate(…)' },
           ],
-          code: (v) => `float raw = uv.x * ${f(v.k, 2)} - 0.5;  // ${n(-0.5)} .. ${n(v.k - 0.5, 2)}\nfloat s = saturate(raw);            // 0 .. ${n(Math.min(1, v.k - 0.5), 2)}`,
+          code: (v) => `${FRAG_TOP}
+${decl('saturate')}
+
+${MAIN_START}
+// raw value: runs from ${n(-0.5)} (left) to ${n(v.k - 0.5, 2)} (right)
+float raw = uv.x * ${f(v.k, 2)} - 0.5;
+// squeezed into 0..1: now 0 .. ${n(Math.min(1, v.k - 0.5), 2)}
+float s = saturate(raw);
+// show it as brightness
+col = vec3(s);
+${MAIN_END}`,
         },
         {
           title: 'min and max: one side only',
@@ -854,7 +930,16 @@ return t * t * (3.0 - 2.0 * t);</pre>
             { spec: (v) => ({ frag: 'col = vec3(min(uv.x, uC));', uniforms: { uC: v.c } }), label: 'min(uv.x, c)' },
             { spec: (v) => ({ frag: 'col = vec3(max(uv.x, uC));', uniforms: { uC: v.c } }), label: 'max(uv.x, c)' },
           ],
-          code: (v) => `min(uv.x, ${f(v.c, 2)}) // never brighter than ${n(v.c, 2)}\nmax(uv.x, ${f(v.c, 2)}) // never darker than ${n(v.c, 2)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// the smaller of the two: never brighter than ${n(v.c, 2)} (a ceiling)
+float lo = min(uv.x, ${f(v.c, 2)});
+// the bigger of the two: never darker than ${n(v.c, 2)} (a floor)
+float hi = max(uv.x, ${f(v.c, 2)});
+// left picture shows lo (the right one shows hi)
+col = vec3(lo);
+${MAIN_END}`,
         },
         {
           title: 'min & max of two shapes',
@@ -863,7 +948,16 @@ return t * t * (3.0 - 2.0 * t);</pre>
 <p>Two soft circles below. Slide between min and max.</p>`,
           controls: [{ name: 'm', label: 'min ← → max', min: 0, max: 1, step: 1, value: 1 }],
           shader: (v) => ({ frag: 'float a = 1.0 - smoothstep(0.2, 0.3, length(uv - vec2(0.4, 0.5)));\nfloat b = 1.0 - smoothstep(0.2, 0.3, length(uv - vec2(0.6, 0.5)));\ncol = vec3(mix(min(a, b), max(a, b), uM));', uniforms: { uM: v.m } }),
-          code: (v) => `float a = 1.0 - smoothstep(0.2, 0.3, length(uv - vec2(0.4, 0.5)));\nfloat b = 1.0 - smoothstep(0.2, 0.3, length(uv - vec2(0.6, 0.5)));\ncol = vec3(${v.m > 0.5 ? 'max' : 'min'}(a, b)); // ${v.m > 0.5 ? 'union: either circle' : 'intersection: only the overlap'}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// soft circle a: 1 within 0.2 of (0.4, 0.5), fading out by 0.3
+float a = 1.0 - smoothstep(0.2, 0.3, length(uv - vec2(0.4, 0.5)));
+// soft circle b: the same, centred on (0.6, 0.5)
+float b = 1.0 - smoothstep(0.2, 0.3, length(uv - vec2(0.6, 0.5)));
+// ${v.m > 0.5 ? 'max = union: bright where either circle is' : 'min = intersection: bright only where they overlap'}
+col = vec3(${v.m > 0.5 ? 'max' : 'min'}(a, b));
+${MAIN_END}`,
           quiz: { q: 'What is <code>min(0.8, 0.3)</code>?', options: ['0.3', '0.8', '0.55'], answer: 0, explain: 'min picks the smaller value.' },
         },
       ],
@@ -965,14 +1059,16 @@ return t * t * (3.0 - 2.0 * t);</pre>
           title: 'floor: chop off the decimals',
           body: `<p><code>floor(x)</code> rounds <b>down</b> to a whole number: <code>floor(2.7) = 2.0</code>.</p>
 <p><code>fract(x)</code> is the part you chopped off: <code>fract(2.7) = 0.7</code>.</p>
-<pre class="code">x == floor(x) + fract(x)</pre>
+<pre class="math">x = floor(x) + fract(x)</pre>
 <p>Drag x and watch the two parts. The blue graph is floor (stairs), the yellow is fract (a sawtooth).</p>`,
           controls: [{ name: 'x', label: 'x', min: 0, max: 4, step: 0.01, value: 2.7 }],
           graph: {
             fns: [{ f: (x) => Math.floor(x), color: '#6bdfff', label: 'floor(x)' }, { f: G.fract, color: '#ffd479', label: 'fract(x)' }],
             opts: (v) => ({ xmin: 0, xmax: 4, ymin: -0.2, ymax: 4, xstep: 1, ystep: 1, points: [{ x: v.x, y: Math.floor(v.x), color: '#6bdfff' }, { x: v.x, y: G.fract(v.x), color: '#ffd479' }], vlines: [{ x: v.x, color: '#6c7289' }] }),
           },
-          code: (v) => `floor(${f(v.x, 2)}) = ${n(Math.floor(v.x))}.0\nfract(${f(v.x, 2)}) = ${n(G.fract(v.x), 2)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `floor(${f(v.x, 2)}) = ${n(Math.floor(v.x))}.0
+fract(${f(v.x, 2)}) = ${n(G.fract(v.x), 2)}`,
           after: '<div class="analogy">🕐 <b>Analogy:</b> a clock. If x is "hours since midnight", floor(x) is the hour on the display and fract(x) is how far the minute hand has gone around (0..1). The minute hand <b>keeps returning to the start</b> — that\'s repetition.</div>',
         },
         {
@@ -981,7 +1077,14 @@ return t * t * (3.0 - 2.0 * t);</pre>
 <p>Each copy is a fresh little 0..1 ramp — like having n tiny UV spaces side by side.</p>`,
           controls: [{ name: 'n', label: 'n (repeats)', min: 1, max: 8, step: 1, value: 3 }],
           shader: (v) => plotSpec('fract(x * uN)', { uN: v.n }),
-          code: (v) => `float x = uv.x * ${f(v.n)};  // 0 .. ${n(v.n)}\ncol = vec3(fract(x));     // ${n(v.n)} ramps of 0..1`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// stretch the ramp: now runs 0 .. ${n(v.n)} across the square
+float x = uv.x * ${f(v.n)};
+// keep only the part after the dot: ${n(v.n)} ramps of 0..1
+col = vec3(fract(x));
+${MAIN_END}`,
           size: 260,
         },
         {
@@ -990,38 +1093,69 @@ return t * t * (3.0 - 2.0 * t);</pre>
 <p>Divide by n−1 to see it as greys from black to white: a <b>staircase</b> (also called posterize / quantize).</p>`,
           controls: [{ name: 'n', label: 'n (cells)', min: 2, max: 8, step: 1, value: 4 }],
           shader: (v) => plotSpec('floor(x * uN) / (uN - 1.0)', { uN: v.n }),
-          code: (v) => `float cell = floor(uv.x * ${f(v.n)}); // 0, 1, … ${n(v.n - 1)}\ncol = vec3(cell / ${f(v.n - 1)});`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// which cell this pixel is in: 0, 1, … ${n(v.n - 1)}
+float cell = floor(uv.x * ${f(v.n)});
+// divide by the last cell number → greys from 0 (black) to 1 (white)
+col = vec3(cell / ${f(v.n - 1)});
+${MAIN_END}`,
           after: '<div class="tip">Posterizing a gradient (toon shading, pixel-art colour steps) is exactly this: <code>floor(v * n) / (n - 1.0)</code>.</div>',
         },
         {
           title: 'Together: tiles',
           body: `<p>Do it on both axes and you have a <b>grid</b>:</p>
-<pre class="code">// WHICH tile (integer):
-vec2 cell  = floor(uv * n);
-// WHERE inside the tile (0..1):
-vec2 local = fract(uv * n);</pre>
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// how many tiles along each side
+float n = 4.0;
+// WHICH tile this pixel is in (whole numbers per axis)
+vec2 cell = floor(uv * n);
+// WHERE inside its tile (0..1 per axis)
+vec2 local = fract(uv * n);
+${MAIN_END}</pre>
 <p>Use <code>local</code> to draw the same thing in every tile (a circle), and <code>cell</code> to make tiles different (here: a checkerboard).</p>`,
           controls: [{ name: 'n', label: 'n', min: 1, max: 8, step: 1, value: 4 }],
           shader: (v) => ({ frag: 'vec2 cell = floor(uv * uN);\nvec2 local = fract(uv * uN);\nfloat check = mod(cell.x + cell.y, 2.0);\nfloat circle = 1.0 - smoothstep(0.3, 0.33, length(local - 0.5));\ncol = mix(vec3(0.15 + 0.2 * check), vec3(1.0, 0.6, 0.2), circle);', uniforms: { uN: v.n } }),
-          code: (v) => `vec2 cell  = floor(uv * ${f(v.n)});\nvec2 local = fract(uv * ${f(v.n)});\nfloat check  = mod(cell.x + cell.y, 2.0);      // alternate tiles\nfloat circle = 1.0 - smoothstep(0.3, 0.33, length(local - 0.5));`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// WHICH tile: whole numbers per axis
+vec2 cell = floor(uv * ${f(v.n)});
+// WHERE inside the tile: 0..1 per axis
+vec2 local = fract(uv * ${f(v.n)});
+// 0, 1, 0, 1… across the tiles: a checkerboard
+float check = mod(cell.x + cell.y, 2.0);
+// a circle in the middle of every tile (same in each)
+float circle = 1.0 - smoothstep(0.3, 0.33, length(local - 0.5));
+// dark/lighter tile colour, orange where the circle is
+col = mix(vec3(0.15 + 0.2 * check), vec3(1.0, 0.6, 0.2), circle);
+${MAIN_END}`,
           size: 260,
         },
         {
           title: 'mod(x, m): repeat every m',
           body: `<p><code>fract</code> always repeats every <b>1</b>. <code>mod(x, m)</code> repeats every <b>m</b> and goes 0 → m:</p>
-<pre class="code">mod(x, m) == m * fract(x / m)</pre>
+<pre class="math">mod(x, m) = m × fract(x / m)</pre>
 <p>Common uses: <code>mod(cell, 2.0)</code> → 0,1,0,1 (even/odd), <code>mod(uTime, 3.0)</code> → a timer that restarts every 3 seconds.</p>
 <div class="note">GLSL has no <code>%</code> operator — use <code>mod</code>. HLSL's <code>fmod</code> behaves differently for negative numbers!</div>`,
           controls: [{ name: 'm', label: 'm', min: 0.1, max: 1, step: 0.05, value: 0.4 }],
           graph: { fns: (v) => [{ f: (x) => G.mod(x, v.m), label: 'mod(x, m)' }], opts: (v) => ({ ...GR, hlines: [{ y: v.m, color: '#ff7ab2' }] }) },
-          code: (v) => `mod(uv.x, ${f(v.m, 2)}) // repeats every ${n(v.m, 2)}, values 0 .. ${n(v.m, 2)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// repeats every ${n(v.m, 2)} across the square, values 0 .. ${n(v.m, 2)}
+col = vec3(mod(uv.x, ${f(v.m, 2)}));
+${MAIN_END}`,
           quiz: { q: 'What is <code>fract(3.25)</code>?', options: ['3.0', '0.25', '0.75'], answer: 1, explain: 'fract keeps only the part after the decimal point: 0.25. (floor would give 3.0.)' },
         },
         {
           title: 'Negative numbers',
           body: `<p>One surprise: floor rounds <b>down</b>, toward minus infinity — not toward zero.</p>
-<pre class="code">floor(-0.3) = -1.0   // not 0!
-fract(-0.3) =  0.7   // = -0.3 - (-1.0)</pre>
+<pre class="math">floor(−0.3) = −1.0      (not 0!)
+fract(−0.3) =  0.7      = −0.3 − (−1.0)</pre>
 <p>Good news: this means <code>fract</code> keeps making the same 0→1 sawtooth even for negative x — patterns don't break when you scroll left or use centred coordinates.</p>`,
           graph: { fns: [{ f: G.fract, label: 'fract(x)' }, { f: Math.floor, color: '#6bdfff', label: 'floor(x)' }], opts: { xmin: -2, xmax: 2, ymin: -2.2, ymax: 2.2, xstep: 0.5, ystep: 1 } },
         },
@@ -1132,18 +1266,29 @@ fract(-0.3) =  0.7   // = -0.3 - (-1.0)</pre>
 <p>Its graph is a <b>V</b>: the left half of the line gets folded up.</p>`,
           controls: [{ name: 'x', label: 'x', min: -1, max: 1, step: 0.01, value: -0.4 }],
           graph: { fns: [{ f: Math.abs, label: 'abs(x)' }, { f: (x) => x, color: '#4a4f63', dash: [4, 4] }], opts: (v) => ({ xmin: -1, xmax: 1, ymin: -1, ymax: 1, points: [{ x: v.x, y: Math.abs(v.x), label: n(Math.abs(v.x), 2) }, { x: v.x, y: v.x, color: '#6c7289' }] }) },
-          code: (v) => `abs(${f(v.x, 2)}) = ${n(Math.abs(v.x), 2)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `abs(${f(v.x, 2)}) = ${n(Math.abs(v.x), 2)}`,
         },
         {
           title: 'Distance to a point',
           body: `<p><code>uv.x - c</code> is "how far right of c am I" — negative on the left. Wrap it in abs and the sign disappears:</p>
-<pre class="code">// distance from c, either side:
-abs(uv.x - c)</pre>
+<pre class="code">// how far x is from c, whichever side it is on
+float distTo(float x, float c) {
+  // x − c is negative left of c; abs drops the sign
+  return abs(x - c);
+}</pre>
 <p>It's 0 exactly at c and grows on both sides. As brightness: a dark <b>valley</b> at c.</p>
 <div class="analogy">📏 <b>Analogy:</b> standing on a ruler. "You're 0.2 away from the 0.5 mark" — you don't care whether left or right.</div>`,
           controls: [{ name: 'c', label: 'c', min: 0, max: 1, step: 0.01, value: 0.5 }],
           shader: (v) => plotSpec('abs(x - uC)', { uC: v.c }),
-          code: (v) => `float d = abs(uv.x - ${f(v.c, 2)}); // 0 at x = ${n(v.c, 2)}\ncol = vec3(d);`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// distance from ${n(v.c, 2)}, either side: 0 at uv.x = ${n(v.c, 2)}
+float d = abs(uv.x - ${f(v.c, 2)});
+// show it: a dark valley at ${n(v.c, 2)}
+col = vec3(d);
+${MAIN_END}`,
           size: 260,
         },
         {
@@ -1160,7 +1305,17 @@ abs(uv.x - c)</pre>
             { spec: (v) => ({ frag: 'float d = abs(uv.x - uC);\ncol = vec3(1.0 - d * uK);', uniforms: { uC: v.c, uK: v.k } }), label: '1 − d·k' },
             { spec: (v) => ({ frag: 'float d = abs(uv.x - uC);\ncol = vec3(step(d, 0.5 / uK));', uniforms: { uC: v.c, uK: v.k } }), label: 'step(d, w)' },
           ],
-          code: (v) => `float d = abs(uv.x - ${f(v.c, 2)});\ncol = vec3(1.0 - d * ${f(v.k, 1)});      // soft line\ncol = vec3(step(d, ${f(0.5 / v.k, 3)}));     // hard line, w = ${n(0.5 / v.k, 3)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// distance from the line at ${n(v.c, 2)}
+float d = abs(uv.x - ${f(v.c, 2)});
+// soft line (left): 1 on the line, fading as d grows
+col = vec3(1.0 - d * ${f(v.k, 1)});
+// hard line (right, replaces the line above):
+// 1 where d ≤ ${n(0.5 / v.k, 3)} (the half-width w)
+col = vec3(step(d, ${f(0.5 / v.k, 3)}));
+${MAIN_END}`,
         },
         {
           title: 'Mirror',
@@ -1171,7 +1326,14 @@ abs(uv.x - c)</pre>
             { spec: (v) => ({ frag: 'float x = uv.x;\ncol = vec3(step(uA, x) - step(uA + 0.2, x));', uniforms: { uA: v.a } }), label: 'x = uv.x' },
             { spec: (v) => ({ frag: 'float x = abs(uv.x - 0.5) * 2.0;\ncol = vec3(step(uA, x) - step(uA + 0.2, x));', uniforms: { uA: v.a } }), label: 'x = abs(uv.x − 0.5) · 2' },
           ],
-          code: (v) => `float x = abs(uv.x - 0.5) * 2.0; // 1 → 0 → 1\ncol = vec3(step(${f(v.a, 2)}, x) - step(${f(v.a + 0.2, 2)}, x));`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// folded x: 1 at the left edge → 0 in the middle → 1 at the right
+float x = abs(uv.x - 0.5) * 2.0;
+// a bar from ${n(v.a, 2)} to ${n(v.a + 0.2, 2)} of x, so it appears on both sides
+col = vec3(step(${f(v.a, 2)}, x) - step(${f(v.a + 0.2, 2)}, x));
+${MAIN_END}`,
           after: '<div class="tip">Symmetric masks (vignettes, UI frames, face-shaped effects) are almost always built with an abs fold.</div>',
         },
         {
@@ -1180,7 +1342,16 @@ abs(uv.x - c)</pre>
 <p>Combine the two folded axes with <code>max</code> and you get the distance to the centre in "square" shape → square rings. With <code>+</code> you get a diamond.</p>`,
           controls: [{ name: 'm', label: 'max ← → sum', min: 0, max: 1, step: 1, value: 0 }],
           shader: (v) => ({ frag: 'vec2 p = abs(uv - 0.5);\nfloat d = mix(max(p.x, p.y), p.x + p.y, uM);\ncol = vec3(fract(d * 6.0));', uniforms: { uM: v.m } }),
-          code: (v) => `vec2 p = abs(uv - 0.5);           // folded into one quarter\nfloat d = ${v.m > 0.5 ? 'p.x + p.y;           // diamond distance' : 'max(p.x, p.y);       // square distance'}\ncol = vec3(fract(d * 6.0));       // rings`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// distance from the centre per axis: folds all 4 quarters into one
+vec2 p = abs(uv - 0.5);
+// ${v.m > 0.5 ? 'add the two axes: a diamond-shaped distance' : 'the bigger of the two axes: a square-shaped distance'}
+float d = ${v.m > 0.5 ? 'p.x + p.y' : 'max(p.x, p.y)'};
+// repeat 0 → 1 six times: rings
+col = vec3(fract(d * 6.0));
+${MAIN_END}`,
           quiz: { q: 'Where is <code>abs(uv.x - 0.3)</code> darkest?', options: ['At uv.x = 0.3', 'At uv.x = 0', 'At uv.x = 1'], answer: 0, explain: 'abs(x − c) is 0 (black) exactly at c = 0.3 and grows on both sides.' },
         },
       ],
@@ -1297,22 +1468,29 @@ abs(uv.x - c)</pre>
           controls: [{ name: 'p', label: 'p', min: 0.2, max: 6, step: 0.05, value: 2 }],
           shader: (v) => plotSpec('pow(x, uP)', { uP: v.p }),
           graph: { fns: (v) => [{ f: (x) => Math.pow(x, v.p), label: `pow(x, ${n(v.p, 2)})` }, { f: (x) => x, color: '#4a4f63', dash: [4, 4] }], opts: GR },
-          code: (v) => `col = vec3(pow(uv.x, ${f(v.p, 2)}));\n// at x = 0.5: ${n(Math.pow(0.5, v.p), 3)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// bend the ramp: 0 and 1 stay put, the middle moves
+// (at uv.x = 0.5 the brightness is ${n(Math.pow(0.5, v.p), 3)})
+col = vec3(pow(uv.x, ${f(v.p, 2)}));
+${MAIN_END}`,
         },
         {
           title: 'Why does it get darker?',
           body: `<p>Multiplying two numbers below 1 makes a <b>smaller</b> number: half of a half is a quarter.</p>
-<pre class="code">pow(0.5, 2.0) = 0.5 * 0.5       = 0.25
-pow(0.5, 3.0) = 0.5 * 0.5 * 0.5 = 0.125
-// p < 1 is a root → bigger:
-pow(0.25, 0.5) = sqrt(0.25)     = 0.5</pre>
+<pre class="math">pow(0.5, 2)    = 0.5 × 0.5        = 0.25
+pow(0.5, 3)    = 0.5 × 0.5 × 0.5  = 0.125
+p &lt; 1 is a root → bigger:
+pow(0.25, 0.5) = √0.25            = 0.5</pre>
 <p>But 1 × 1 is still 1, and 0 × 0 is still 0. That's why the ends are pinned.</p>`,
           controls: [
             { name: 'x', label: 'x', min: 0, max: 1, step: 0.01, value: 0.5 },
             { name: 'p', label: 'p', min: 0.2, max: 5, step: 0.05, value: 2 },
           ],
           graph: { fns: (v) => [{ f: (x) => Math.pow(x, v.p) }], opts: (v) => ({ ...GR, points: [{ x: v.x, y: Math.pow(v.x, v.p), label: n(Math.pow(v.x, v.p), 3) }], vlines: [{ x: v.x, color: '#6c7289' }] }) },
-          code: (v) => `pow(${f(v.x, 2)}, ${f(v.p, 2)}) = ${n(Math.pow(v.x, v.p), 4)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `pow(${f(v.x, 2)}, ${f(v.p, 2)}) = ${n(Math.pow(v.x, v.p), 4)}`,
         },
         {
           title: 'Sharpening a falloff',
@@ -1321,7 +1499,16 @@ pow(0.25, 0.5) = sqrt(0.25)     = 0.5</pre>
           controls: [{ name: 'p', label: 'p', min: 0.3, max: 16, step: 0.1, value: 3 }],
           shader: (v) => ({ frag: 'float d = length(uv - 0.5);\nfloat g = max(1.0 - d * 2.0, 0.0);\ncol = vec3(1.0, 0.7, 0.3) * pow(g, uP);', uniforms: { uP: v.p } }),
           graph: { fns: (v) => [{ f: (x) => Math.pow(Math.max(1 - x * 2, 0), v.p), label: 'pow(g, p) vs distance' }], opts: { xmin: 0, xmax: 0.5, ymin: -0.1, ymax: 1.1 } },
-          code: (v) => `float d = length(uv - 0.5);\nfloat g = max(1.0 - d * 2.0, 0.0); // 1 centre → 0 rim\ncol = vec3(1.0, 0.7, 0.3) * pow(g, ${f(v.p, 1)});`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// this pixel's distance to the centre
+float d = length(uv - 0.5);
+// soft falloff: 1 at the centre → 0 at the rim (never below 0)
+float g = max(1.0 - d * 2.0, 0.0);
+// raise to a power to tighten the glow, then tint it orange
+col = vec3(1.0, 0.7, 0.3) * pow(g, ${f(v.p, 1)});
+${MAIN_END}`,
         },
         {
           title: 'Contrast & gamma-like curves',
@@ -1331,7 +1518,15 @@ pow(0.25, 0.5) = sqrt(0.25)     = 0.5</pre>
             { spec: { frag: 'col = texture2D(uTex, uv).rgb;', textures: { uTex: 'photo' } }, label: 'original' },
             { spec: (v) => ({ frag: 'col = pow(texture2D(uTex, uv).rgb, vec3(uP));', textures: { uTex: 'photo' }, uniforms: { uP: v.p } }), label: 'pow(c, p)' },
           ],
-          code: (v) => `vec3 c = texture2D(uTex, uv).rgb;\ncol = pow(c, vec3(${f(v.p, 2)})); // ${v.p > 1 ? 'darker mids' : v.p < 1 ? 'brighter mids' : 'unchanged'}`,
+          code: (v) => `${FRAG_TOP}
+${uniform('sampler2D', 'uTex', 'the photo (a texture the app hands in)')}
+
+${MAIN_START}
+// read the photo's colour at this pixel
+vec3 c = texture2D(uTex, uv).rgb;
+// bend each channel: ${v.p > 1 ? 'darker mid-tones' : v.p < 1 ? 'brighter mid-tones' : 'unchanged'}, black and white stay put
+col = pow(c, vec3(${f(v.p, 2)}));
+${MAIN_END}`,
         },
         {
           title: 'pow gotchas',
@@ -1450,29 +1645,51 @@ pow(0.25, 0.5) = sqrt(0.25)     = 0.5</pre>
 <div class="analogy">🎡 <b>Analogy:</b> your height on a Ferris wheel. Up, over the top, down, bottom, up again. sin is the height, x is how far the wheel has turned (TAU = one full turn).</div>`,
           controls: [{ name: 'x', label: 'x (turn amount)', min: 0, max: 12.57, step: 0.01, value: 1.57 }],
           graph: { fns: [{ f: Math.sin, label: 'sin(x)' }], opts: (v) => ({ xmin: 0, xmax: 12.57, ymin: -1.2, ymax: 1.2, xstep: 1.5708 * 2, ystep: 0.5, points: [{ x: v.x, y: Math.sin(v.x), label: n(Math.sin(v.x), 2) }], vlines: [{ x: 6.283, color: '#ff7ab2', label: 'TAU' }] }) },
-          code: (v) => `sin(${f(v.x, 2)}) = ${n(Math.sin(v.x), 3)}\n// ${n(v.x / G.TAU, 2)} turns of the wheel`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `sin(${f(v.x, 2)}) = ${n(Math.sin(v.x), 3)}
+x = ${n(v.x / G.TAU, 2)} turns of the wheel`,
         },
         {
           title: 'Half the wave is missing!',
           body: `<p>Paint <code>sin</code> as brightness and the negative half is just <b>black</b> — the screen clips everything below 0.</p>
 <p>Fix: squeeze −1..1 into 0..1:</p>
-<pre class="code">// -1 → 0,  0 → 0.5,  1 → 1
-0.5 + 0.5 * sin(x)</pre>
+<pre class="math">y = 0.5 + 0.5 × sin(x)
+sin = −1  →  y = 0
+sin =  0  →  y = 0.5
+sin = +1  →  y = 1</pre>
 <div class="note">This "<b>× 0.5 + 0.5</b>" remap is everywhere: sin/cos, noise, normals as colours, dot products. Learn to spot it.</div>`,
           shaders: [
             { spec: plotSpec('sin(x * TAU * 2.0)'), label: 'sin(…)' },
             { spec: plotSpec('0.5 + 0.5 * sin(x * TAU * 2.0)'), label: '0.5 + 0.5 · sin(…)' },
           ],
-          code: 'float s = sin(uv.x * TAU * 2.0);  // -1 .. 1\ncol = vec3(s);                    // left: negative half black\ncol = vec3(0.5 + 0.5 * s);        // right: full wave visible',
+          code: `${FRAG_TOP}
+${decl('TAU')}
+
+${MAIN_START}
+// two waves across the square, values −1 .. 1
+float s = sin(uv.x * TAU * 2.0);
+// left: shown as is, the negative half is just black
+col = vec3(s);
+// right (replaces the line above): squeezed into 0..1,
+// so the whole wave is visible
+col = vec3(0.5 + 0.5 * s);
+${MAIN_END}`,
         },
         {
           title: 'Frequency: how many waves',
           body: `<p><code>uv.x * TAU</code> makes exactly <b>one full wave</b> across the square (uv.x 0→1 = one full turn). Multiply by a <b>frequency</b> to get that many waves:</p>
-<pre class="code">sin(uv.x * TAU * freq)</pre>
+<pre class="math">wave = sin(uv.x × TAU × freq)</pre>
 <p>freq = 3 → three bright stripes. That's why you see TAU so often: it makes the numbers mean "waves per unit".</p>`,
           controls: [{ name: 'fq', label: 'frequency', min: 0.5, max: 10, step: 0.5, value: 3 }],
           shader: (v) => plotSpec('0.5 + 0.5 * sin(x * TAU * uF)', { uF: v.fq }),
-          code: (v) => `col = vec3(0.5 + 0.5 * sin(uv.x * TAU * ${f(v.fq, 1)}));\n// ${n(v.fq)} waves across`,
+          code: (v) => `${FRAG_TOP}
+${decl('TAU')}
+
+${MAIN_START}
+// uv.x * TAU = one full wave across; × ${f(v.fq, 1)} = ${n(v.fq)} waves.
+// 0.5 + 0.5 * … squeezes −1..1 into 0..1 for the screen
+col = vec3(0.5 + 0.5 * sin(uv.x * TAU * ${f(v.fq, 1)}));
+${MAIN_END}`,
           size: 260,
         },
         {
@@ -1485,7 +1702,14 @@ pow(0.25, 0.5) = sqrt(0.25)     = 0.5</pre>
             { name: 'b', label: 'offset', min: 0, max: 1, step: 0.01, value: 0.5 },
           ],
           shader: (v) => plotSpec('uB + uA * sin(x * TAU * 2.0)', { uA: v.a, uB: v.b }),
-          code: (v) => `col = vec3(${f(v.b, 2)} + ${f(v.a, 2)} * sin(uv.x * TAU * 2.0));\n// ranges ${n(v.b - v.a, 2)} .. ${n(v.b + v.a, 2)}`,
+          code: (v) => `${FRAG_TOP}
+${decl('TAU')}
+
+${MAIN_START}
+// 2 waves; amp ${f(v.a, 2)} sets the height, offset ${f(v.b, 2)} the middle
+// → values from ${n(v.b - v.a, 2)} to ${n(v.b + v.a, 2)}
+col = vec3(${f(v.b, 2)} + ${f(v.a, 2)} * sin(uv.x * TAU * 2.0));
+${MAIN_END}`,
         },
         {
           title: 'Phase: sliding the wave',
@@ -1496,7 +1720,13 @@ pow(0.25, 0.5) = sqrt(0.25)     = 0.5</pre>
             { name: 'sp', label: 'speed (uTime ×)', min: 0, max: 4, step: 0.1, value: 0 },
           ],
           shader: (v) => plotSpec('0.5 + 0.5 * sin(x * TAU * 2.0 + uPh + uTime * uSp)', { uPh: v.ph, uSp: v.sp }),
-          code: (v) => `col = vec3(0.5 + 0.5 * sin(uv.x * TAU * 2.0 + ${f(v.ph, 2)}${v.sp ? ` + uTime * ${f(v.sp, 1)}` : ''}));\n// phase ${n(v.ph, 2)} = ${n(v.ph / G.TAU, 2)} of a wave`,
+          code: (v) => `${FRAG_TOP}
+${decl('TAU')}${v.sp ? `\n${uniform('float', 'uTime', 'seconds since the shader started (the app updates it every frame)')}` : ''}
+
+${MAIN_START}
+// 2 waves, slid sideways by the phase ${f(v.ph, 2)} (= ${n(v.ph / G.TAU, 2)} of a wave)${v.sp ? `\n// + uTime * ${f(v.sp, 1)}: the phase grows over time, so it moves` : ''}
+col = vec3(0.5 + 0.5 * sin(uv.x * TAU * 2.0 + ${f(v.ph, 2)}${v.sp ? ` + uTime * ${f(v.sp, 1)}` : ''}));
+${MAIN_END}`,
         },
         {
           title: 'Waves in 2D',
@@ -1505,7 +1735,15 @@ pow(0.25, 0.5) = sqrt(0.25)     = 0.5</pre>
 <div class="tip">sin vs fract: both repeat. fract gives a hard-reset sawtooth, sin a smooth up-and-down. Pick by the look you want.</div>`,
           controls: [{ name: 'k', label: 'pattern #', min: 0, max: 2, step: 1, value: 1 }],
           shader: (v) => ({ frag: ['col = vec3(0.5 + 0.5 * sin(uv.x * TAU * 3.0) * sin(uv.y * TAU * 3.0));', 'col = vec3(0.5 + 0.5 * sin(length(uv - 0.5) * TAU * 6.0 - uTime * 3.0));', 'col = vec3(0.5 + 0.5 * sin((uv.x + uv.y) * TAU * 3.0));'][Math.round(v.k)] }),
-          code: (v) => ['// egg crate\ncol = vec3(0.5 + 0.5 * sin(uv.x * TAU * 3.0) * sin(uv.y * TAU * 3.0));', '// ripples (moving)\ncol = vec3(0.5 + 0.5 * sin(length(uv - 0.5) * TAU * 6.0 - uTime * 3.0));', '// diagonal\ncol = vec3(0.5 + 0.5 * sin((uv.x + uv.y) * TAU * 3.0));'][Math.round(v.k)],
+          code: (v) => {
+            const k = Math.round(v.k);
+            return `${FRAG_TOP}
+${decl('TAU')}${k === 1 ? `\n${uniform('float', 'uTime', 'seconds since the shader started (the app updates it every frame)')}` : ''}
+
+${MAIN_START}
+${['// egg crate: a wave along x times a wave along y\ncol = vec3(0.5 + 0.5 * sin(uv.x * TAU * 3.0) * sin(uv.y * TAU * 3.0));', '// ripples: a wave along the distance to the centre;\n// − uTime * 3.0 slides it outwards over time\ncol = vec3(0.5 + 0.5 * sin(length(uv - 0.5) * TAU * 6.0 - uTime * 3.0));', '// diagonal stripes: a wave along uv.x + uv.y\ncol = vec3(0.5 + 0.5 * sin((uv.x + uv.y) * TAU * 3.0));'][k]}
+${MAIN_END}`;
+          },
           quiz: { q: 'What range does <code>0.5 + 0.5 * sin(x)</code> cover?', options: ['−1 .. 1', '0 .. 1', '0.5 .. 1'], answer: 1, explain: 'sin is −1..1. × 0.5 → −0.5..0.5. + 0.5 → 0..1.' },
         },
       ],
