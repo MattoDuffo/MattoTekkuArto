@@ -87,6 +87,16 @@ export const DECL = {
 float saturate(float x) {
   // anything below 0 becomes 0, above 1 becomes 1
   return clamp(x, 0.0, 1.0);
+}
+// the same for 2 numbers at once (each clamped on its own)
+vec2 saturate(vec2 x) {
+  // clamp both components into 0..1
+  return clamp(x, 0.0, 1.0);
+}
+// the same for 3 numbers at once, e.g. a colour
+vec3 saturate(vec3 x) {
+  // clamp r, g and b into 0..1
+  return clamp(x, 0.0, 1.0);
 }`,
   remap: `// map x from the range a..b onto the range c..d
 float remap(float x, float a, float b, float c, float d) {
