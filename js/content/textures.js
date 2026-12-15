@@ -63,7 +63,7 @@ col = c.rgb;`)}</pre>
 <li><b>Wrap</b> (sampler setting, for uv outside 0..1): repeat = <code>fract</code>, clamp = <code>clamp(uv,0,1)</code>, mirror = ping-pong.</li>
 <li><b>Filter</b>: nearest = blocky; linear = blend 4 texels; mipmaps = pre-shrunk copies that stop shimmering at a distance.</li>
 <li><b>Channel packing</b>: 4 greyscale masks in R, G, B, A (e.g. ORM = Occlusion, Roughness, Metallic). Store as linear, not sRGB.</li>
-<li><b>Flipbook</b> 4×4, frame i (0-based): <code>col = mod(i, 4)</code>, <code>row = floor(i / 4)</code>, offset = <code>(col, 3 - row) * 0.25</code>.</li>
+<li><b>Flipbook</b> 4×4, frame i (0-based): <code>column = mod(i, 4)</code>, <code>row = floor(i / 4)</code>, offset = <code>(column, 3 - row) * 0.25</code>.</li>
 </ul>`,
   concepts: [
     // ================================================================== SAMPLING
@@ -981,7 +981,11 @@ col = c;`),
         {
           title: 'Show one cell: scale + offset',
           body: `<p>To show one frame, the pixel's uv (0..1) must map to one cell. Each cell is ¼ × ¼ of the texture, so:</p>
-<pre class="code">vec2 q = uv * 0.25 + offset;  // offset = the cell's bottom-left corner</pre>
+<pre class="code">// the texture position to read, for a pixel's uv, inside one cell
+vec2 cellUv(vec2 uv, vec2 offset) {
+  // shrink 0..1 to one cell (¼), then move to the cell's bottom-left corner
+  return uv * 0.25 + offset;
+}</pre>
 <p>That's just <b>tiling 0.25 + offset</b>! Pick a column and row (counted from the <b>bottom</b>, like uv).</p>`,
           controls: [
             { name: 'c', label: 'column (0 = left)', min: 0, max: 3, step: 1, value: 1 },
@@ -991,26 +995,47 @@ col = c;`),
             { spec: (v) => ({ frag: 'col = texture2D(uTex, uv).rgb;\nvec2 c = floor(uv * 4.0);\nvec2 l = fract(uv * 4.0);\nfloat inC = step(abs(c.x - uC), 0.5) * step(abs(c.y - uR), 0.5);\nfloat e = step(min(min(l.x, l.y), min(1.0 - l.x, 1.0 - l.y)), 0.06);\ncol = mix(col * (0.4 + 0.6 * inC), vec3(1.0), e * inC);', textures: { uTex: 'flipbook' }, uniforms: { uC: v.c, uR: v.r } }), label: 'whole texture' },
             { spec: (v) => ({ frag: 'col = texture2D(uTex, uv * 0.25 + vec2(uC, uR) * 0.25).rgb;', textures: { uTex: 'flipbook' }, uniforms: { uC: v.c, uR: v.r } }), label: 'what the quad shows' },
           ],
-          code: (v) => `vec2 offset = vec2(${v.c}.0, ${v.r}.0) * 0.25; // = (${n3(v.c * 0.25)}, ${n3(v.r * 0.25)})\nvec2 q = uv * 0.25 + offset;\n// → frame ${(3 - v.r) * 4 + v.c + 1}`,
+          code: (v) => frag(uniform('sampler2D', 'uTex', 'the 4×4 flipbook texture'), `// column ${v.c}, row ${v.r} from the bottom → corner (${n3(v.c * 0.25)}, ${n3(v.r * 0.25)})
+vec2 offset = vec2(${v.c}.0, ${v.r}.0) * 0.25;
+// shrink uv to one cell and move it there
+vec2 q = uv * 0.25 + offset;
+// read that cell → frame ${(3 - v.r) * 4 + v.c + 1}
+col = texture2D(uTex, q).rgb;`),
           quiz: { q: 'Which offset shows frame 1 (top-left)?', options: ['(0.0, 0.75)', '(0.0, 0.0)', '(0.75, 0.0)'], answer: 0, explain: 'Left column → x = 0. Top row → y = 0.75, because uv.y counts from the bottom.' },
         },
         {
           title: 'Frame number → offset',
           body: `<p>Animation gives you a frame <b>index</b> i (0..15). Turn it into a column and row:</p>
-<pre class="code">float col = mod(i, 4.0);        // 0,1,2,3,0,1,2,3,…
-float row = floor(i / 4.0);     // 0,0,0,0,1,1,1,1,… (from the TOP)
-vec2 offset = vec2(col, 3.0 - row) * 0.25;  // flip row: uv starts at the bottom</pre>
+<pre class="code">// bottom-left corner of frame i (0..15) in a 4×4 flipbook
+vec2 frameOffset(float i) {
+  // column: 0,1,2,3,0,1,2,3,…
+  float column = mod(i, 4.0);
+  // row: 0,0,0,0,1,1,1,1,… (counted from the TOP)
+  float row = floor(i / 4.0);
+  // flip the row (uv starts at the bottom), then × the cell size
+  return vec2(column, 3.0 - row) * 0.25;
+}</pre>
 <p>Slide the index and follow the numbers.</p>`,
           controls: [{ name: 'i', label: 'frame index i', min: 0, max: 15, step: 1, value: 6 }],
           shader: (v) => ({ frag: 'float col_ = mod(uI, 4.0);\nfloat row = floor(uI / 4.0);\nvec2 off = vec2(col_, 3.0 - row) * 0.25;\ncol = texture2D(uTex, uv * 0.25 + off).rgb;', textures: { uTex: 'flipbook' }, uniforms: { uI: v.i } }),
-          code: (v) => { const c = v.i % 4, r = Math.floor(v.i / 4); return `i      = ${v.i}.0      (printed number ${v.i + 1})\ncol    = mod(${v.i}.0, 4.0)   = ${c}.0\nrow    = floor(${v.i}.0 / 4.0) = ${r}.0\noffset = vec2(${c}.0, 3.0 - ${r}.0) * 0.25 = (${n3(c * 0.25)}, ${n3((3 - r) * 0.25)})`; },
+          math: (v) => { const c = v.i % 4, r = Math.floor(v.i / 4); return `i      = ${v.i}   (printed number ${v.i + 1})
+column = mod(${v.i}, 4)   = ${c}
+row    = floor(${v.i} / 4) = ${r}
+offset = (${c}, 3 − ${r}) × 0.25 = (${n3(c * 0.25)}, ${n3((3 - r) * 0.25)})`; },
+          mathLabel: '✏️ Worked numbers',
         },
         {
           title: 'Animate it',
           body: `<p>Frame index from time: <code>floor(mod(uTime * fps, 16.0))</code>. <code>floor</code> is important — without it you'd get offsets <i>between</i> frames (a sliding mess).</p>`,
           controls: [{ name: 'fps', label: 'frames per second', min: 1, max: 24, step: 1, value: 6 }],
           shader: (v) => ({ frag: 'float i = floor(mod(uTime * uF, 16.0));\nvec2 off = vec2(mod(i, 4.0), 3.0 - floor(i / 4.0)) * 0.25;\ncol = texture2D(uTex, uv * 0.25 + off).rgb;', textures: { uTex: 'flipbook' }, uniforms: { uF: v.fps } }),
-          code: (v) => `float i = floor(mod(uTime * ${f(v.fps)}, 16.0)); // 0..15, ${v.fps} per second\nvec2 off = vec2(mod(i, 4.0), 3.0 - floor(i / 4.0)) * 0.25;\ncol = texture2D(uTex, uv * 0.25 + off).rgb;`,
+          code: (v) => frag([uniform('sampler2D', 'uTex', 'the 4×4 flipbook texture'), U_TIME], `// frame index 0..15, ${v.fps} frames per second, looping
+// (floor → whole frames only, never in-between)
+float i = floor(mod(uTime * ${f(v.fps)}, 16.0));
+// that frame's corner: column = mod(i, 4), row flipped from the top
+vec2 off = vec2(mod(i, 4.0), 3.0 - floor(i / 4.0)) * 0.25;
+// shrink uv to one cell, move it to the frame, read it
+col = texture2D(uTex, uv * 0.25 + off).rgb;`),
           after: '<div class="tip">💡 Unity Shader Graph: <b>Flipbook</b> node (Width, Height, Tile; has an "Invert Y" option for exactly the row flip). Unreal: <b>SubUV</b> in Niagara / the <b>Flipbook</b> material function. Smooth playback: sample two frames and blend with <code>fract(uTime * fps)</code>. Watch for bleeding between cells with mipmaps — atlases need padding.</div>',
         },
       ],

@@ -233,8 +233,13 @@ ${MAIN_END}`,
       title: 'Throwing pixels away: discard',
       body: `<p><code>discard</code> is a special fragment-shader command: <b>"forget this pixel, draw nothing here"</b>. No colour and no depth are written. It's as if the mesh had a hole there.</p>
 <p>So the whole "liquid" really is <b>one line</b>:</p>
-<pre class="code">// above the liquid line? → throw this pixel away
-if (height > surface) discard;</pre>
+<pre class="code">// the liquid line's height (a material setting)
+uniform float uSurface;
+// this pixel's height, from the vertex shader (which height? next slides)
+varying float vHeight;
+// … inside main():
+// above the line? → throw this pixel away
+if (vHeight > uSurface) discard;</pre>
 <p>Drag the fill. A faint glass shell is drawn around it so you can still see the bottle (we build the glass in part ⑥).</p>`,
       controls: [{ name: 'fr', label: 'fill level', min: 0, max: 1, step: 0.01, value: 0.55 }],
       shader: (v) => liqSpec({ fill: v.fr, face: 0, cull: true }),
@@ -284,9 +289,7 @@ float heightWorld = worldPos.y;`,
       title: 'Move the bottle: measure from the pivot',
       body: `<p>Plain world height has a new problem. Lift the bottle and the liquid <b>stays at the same height in the room</b>, so it drains out (left). Put the bottle on a high shelf and it's empty!</p>
 <p>The fix: measure height <b>relative to the bottle's pivot</b> (its origin, the point it rotates around), but along the <b>world's</b> axes:</p>
-<pre class="code">// worldPos = this point in the world, pivotWorldPos = the bottle's origin in the world:
-// the difference is the point measured from the pivot, along the world's axes
-vec3 rel = worldPos - pivotWorldPos;</pre>
+<pre class="math" data-label="✏️ The idea · maths, not shader code">rel = (this point in the world) − (the bottle's pivot in the world)</pre>
 <p>Now <code>rel.y</code> means "how far above the bottle's centre, measured straight up in the room". It moves with the bottle and ignores its rotation. This is exactly what we want.</p>`,
       controls: [
         { name: 'l', label: 'lift the bottle', min: -0.6, max: 0.6, step: 0.01, value: 0.45 },
@@ -330,6 +333,7 @@ ${D.uModel}
 uniform mat4 uView, uProj;
 // output: position measured from the pivot
 varying vec3 vRel;
+// runs once for every corner (vertex) of the mesh
 void main() {
   // this corner in the world
   vec3 worldPos = (uModel * vec4(aPos, 1.0)).xyz;
@@ -350,6 +354,7 @@ uniform float uFill;
 uniform vec3 uLiquid;
 // input: arrives blended between the triangle's corners
 varying vec3 vRel;
+// runs once for every pixel the bottle covers
 void main() {
   // above the liquid line → throw the pixel away
   if (vRel.y > uFill) discard;
@@ -1637,55 +1642,133 @@ const POL_STEPS = [
   '<b>Jelly squash</b>: the container bounces 📐 (spring from the script)',
 ];
 const FULL_VERT = `// ===== LIQUID — vertex shader 📐 =====
-uniform mat4  uModel, uView, uProj;
-uniform float uFill;        // surface height above the pivot
-uniform vec2  uWobble;      // surface slope (x, z) — from the script
-uniform float uThickness;   // glass thickness
-uniform float uSquash;      // jelly bounce — from the script
-attribute vec3 position, normal;
-varying vec3  vRel;         // world position relative to the pivot
-varying float vAbove;       // height above the surface
-varying vec3  vNormal, vWorld;
+${D.aPos}
+${D.aNormal}
+${D.uModel}
+// camera (view) and lens (projection) matrices, from the app
+uniform mat4 uView, uProj;
+${uniform('float', 'uFill', 'surface height above the pivot (a material setting)')}
+${uniform('vec2', 'uWobble', 'surface slope along x and z (from the script)')}
+${uniform('float', 'uThickness', 'glass thickness (a material setting)')}
+${uniform('float', 'uSquash', 'jelly bounce (from the script)')}
+// outputs to the fragment shader: position measured from the pivot…
+varying vec3 vRel;
+// …height above the surface…
+varying float vAbove;
+// …and the world-space normal and position, for lighting
+varying vec3 vNormal, vWorld;
 
+// runs once for every corner (vertex) of the mesh
 void main() {
-  // jelly squash & stretch (keeps volume roughly the same)
+  // jelly squash & stretch: taller and thinner (keeps the volume about the same)
   vec3 s = vec3(1.0 - uSquash * 0.5, 1.0 + uSquash, 1.0 - uSquash * 0.5);
-  vec3 p = position * s;
-  vec3 n = normalize(normal / s);
-  p -= n * uThickness;                               // sit inside the glass
+  // apply it to the corner
+  vec3 p = aPos * s;
+  // normals get the opposite scale, so lighting stays correct
+  vec3 n = normalize(aNormal / s);
+  // sit inside the glass: push the corner in along its normal
+  p -= n * uThickness;
+  // this corner in the world
   vec3 worldPos = (uModel * vec4(p, 1.0)).xyz;
-  vec3 pivot    = (uModel * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-  vRel = worldPos - pivot;                           // part ①
-  float surface = uFill + uWobble.x * vRel.x + uWobble.y * vRel.z;   // part ③
-  vAbove  = vRel.y - surface;                        // linear → per vertex
-  vWorld  = worldPos;
+  // the bottle's pivot in the world
+  vec3 pivot = (uModel * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  // part ①: position measured from the pivot
+  vRel = worldPos - pivot;
+  // part ③: the sloped surface's height at this corner
+  float surface = uFill + uWobble.x * vRel.x + uWobble.y * vRel.z;
+  // linear → fine per vertex: + above, − below
+  vAbove = vRel.y - surface;
+  // world position, for the camera direction
+  vWorld = worldPos;
+  // normal turned into the world (w = 0: directions don't move)
   vNormal = (uModel * vec4(n, 0.0)).xyz;
+  // where this corner lands on screen
   gl_Position = uProj * uView * vec4(worldPos, 1.0);
 }`;
 const FULL_FRAG = `// ===== LIQUID — fragment shader 🎨 =====
+// fragment shaders must pick a float precision
+precision mediump float;
+// inputs from the vertex shader (blended across each triangle)
+varying vec3 vRel;
+// height above the flat sloped surface
+varying float vAbove;
+// world-space normal and position
+varying vec3 vNormal, vWorld;
+${D.uCamPos}
+${D.uTime}
+${uniform('vec2', 'uWobble', 'surface slope along x and z (from the script)')}
+${uniform('float', 'uRipple', 'ripple height (a material setting)')}
+${uniform('float', 'uHeight', 'liquid range, bottom to top (2.6 for our flask)')}
+${uniform('vec3', 'uDeepColour', 'colour at the bottom (a material setting)')}
+${uniform('vec3', 'uLiquidColour', 'main liquid colour (a material setting)')}
+${uniform('vec3', 'uSurfaceColour', 'colour of the top surface (a material setting)')}
+${uniform('vec3', 'uFoamColour', 'foam colour (a material setting)')}
+${uniform('float', 'uRim', 'rim brightness (a material setting)')}
+${uniform('float', 'uFoam', 'foam band width (a material setting)')}
+${uniform('vec2', 'uCamRight', 'camera\'s right direction, flattened to x/z (from the script)')}
+
+${decl('voronoi')}
+
+// runs once for every pixel of the liquid
 void main() {
-  float above = vAbove + uRipple * sin(vRel.x * 7.0 - uTime * 4.0);  // ripples (per pixel)
-  if (above > 0.0) discard;                                    // part ①
-  vec3 N = normalize(vNormal), V = normalize(uCamPos - vWorld);
+  // ripples, per pixel (curvy): the wavy surface
+  float above = vAbove + uRipple * sin(vRel.x * 7.0 - uTime * 4.0);
+  // part ①: above the surface → throw the pixel away
+  if (above > 0.0) discard;
+  // surface direction, back to length 1
+  vec3 N = normalize(vNormal);
+  // direction from this pixel towards the camera
+  vec3 V = normalize(uCamPos - vWorld);
+  // direction towards the light
+  vec3 L = normalize(vec3(0.5, 0.8, 0.4));
+  // the colour we build up
   vec3 col;
-  if (gl_FrontFacing) {                                        // part ② — the side
+  // part ②: front face = the side of the liquid
+  if (gl_FrontFacing) {
+    // 0 at the bottom → 1 at the top
     float h = clamp(vRel.y / uHeight + 0.5, 0.0, 1.0);
-    col  = mix(uDeepColour, uLiquidColour, h) * (0.3 + 0.7 * max(dot(N, L), 0.0));
+    // dark at the bottom, liquid colour at the top, lit
+    col = mix(uDeepColour, uLiquidColour, h) * (0.3 + 0.7 * max(dot(N, L), 0.0));
+    // bright rim at the silhouette
     col += uLiquidColour * uRim * pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    // bubbles: voronoi dots that rise with time
     float b = voronoi(vec2(dot(vRel.xz, uCamRight), vRel.y - uTime * 0.35) * 3.5);
-    col += (1.0 - smoothstep(0.06, 0.13, b)) * 0.6;           // bubbles
-  } else {                                                     // part ② — the fake top
-    vec3 surfN = normalize(vec3(-uWobble.x, 1.0, -uWobble.y)); // part ③
+    // add a bright spot where we're near a dot
+    col += (1.0 - smoothstep(0.06, 0.13, b)) * 0.6;
+  } else {
+    // part ②+③: back face = the fake top, lit with the tilted normal
+    vec3 surfN = normalize(vec3(-uWobble.x, 1.0, -uWobble.y));
+    // flat surface colour, gently lit
     col = uSurfaceColour * (0.55 + 0.45 * max(dot(surfN, L), 0.0));
   }
-  col = mix(col, uFoamColour, smoothstep(-uFoam, -uFoam * 0.5, above));   // foam line
+  // foam line: blend in a light band just under the surface
+  col = mix(col, uFoamColour, smoothstep(-uFoam, -uFoam * 0.5, above));
+  // send the colour to the screen (opaque)
   gl_FragColor = vec4(col, 1.0);
 }
 
-// ===== GLASS — second draw of the same mesh (additive, back faces culled) =====
-float fr = pow(1.0 - abs(dot(N, V)), 2.5);
-float spec = pow(max(dot(N, normalize(L + V)), 0.0), 90.0);
-gl_FragColor = vec4(vec3(0.7, 0.85, 1.0) * (0.05 + 0.7 * fr) + spec, 1.0);`;
+// ===== GLASS — fragment shader of a second draw of the same mesh =====
+// (additive blending, back faces culled; its vertex shader skips the push-in)
+// fragment shaders must pick a float precision
+precision mediump float;
+// world-space normal and position, from its vertex shader
+varying vec3 vNormal, vWorld;
+${D.uCamPos}
+// runs once for every pixel of the glass
+void main() {
+  // surface direction, back to length 1
+  vec3 N = normalize(vNormal);
+  // direction towards the camera
+  vec3 V = normalize(uCamPos - vWorld);
+  // direction towards the light
+  vec3 L = normalize(vec3(0.5, 0.8, 0.4));
+  // fresnel rim: 0 facing us, 1 at the edges
+  float fr = pow(1.0 - abs(dot(N, V)), 2.5);
+  // sharp highlight where the light reflects towards us
+  float spec = pow(max(dot(N, normalize(L + V)), 0.0), 90.0);
+  // pale blue, mostly at the edges, plus the highlight
+  gl_FragColor = vec4(vec3(0.7, 0.85, 1.0) * (0.05 + 0.7 * fr) + spec, 1.0);
+}`;
 
 const BOBA = { liq: LIQ.tea, deep: [0.7, 0.5, 0.35], grad: 0.5, top: [0.98, 0.86, 0.7], foamCol: [1, 0.97, 0.9] };
 
@@ -1706,14 +1789,29 @@ const polConcept = {
       title: 'The glass: a second draw',
       body: `<p>Glass is mostly <b>reflections</b>: bright at grazing angles (fresnel) plus a sharp highlight, and nearly invisible face-on. We draw the <b>same mesh a second time</b> with a glass shader, <b>additive</b> (light added on top), back faces culled.</p>
 <p>One problem: liquid and glass would sit at <b>exactly the same depth</b>, so the GPU can't decide which is in front and they flicker (z-fighting). The fix is in the <b>vertex shader</b> ${stage('v')}: push the liquid <b>inwards</b> along its normals by the glass thickness.</p>
-<pre class="code">pos -= normal * uThickness;   // liquid vertex shader</pre>
+<pre class="code">${top(VTOP + ' (liquid)', 'aPos', 'aNormal', uniform('float', 'uThickness', 'glass thickness (a material setting)'))}
+${IN_MAIN}
+${POS}
+${NRM}
+// push the corner inwards along its normal: the liquid sits inside the glass
+pos -= normal * uThickness;</pre>
 <p>Drag the thickness to 0 and watch the speckles.</p>`,
       controls: [{ name: 't', label: 'glass thickness', min: 0, max: 0.15, step: 0.005, value: 0.05 }],
       shader: (v) => liqSpec({ fill: 0.55, thick: v.t, liq: LIQ.green }),
-      code: `// glass fragment shader (2nd pass, additive)
-float fr   = pow(1.0 - abs(dot(N, V)), 2.5);         // rim
+      code: `// glass fragment shader (2nd draw of the mesh, added on top)
+${top(FTOP, 'vNormal', 'vWorld', 'uCamPos')}
+
+${IN_MAIN}
+${N_}
+${V_}
+${L_}
+// fresnel rim: 0 when the glass faces us, 1 at the edges
+float fr = pow(1.0 - abs(dot(N, V)), 2.5);
+// sharp highlight where the light reflects towards us
 float spec = pow(max(dot(N, normalize(L + V)), 0.0), 90.0);
-col = vec3(0.7, 0.85, 1.0) * (0.05 + 0.7 * fr) + spec;`,
+// pale blue, mostly at the edges, plus the highlight
+vec3 col = vec3(0.7, 0.85, 1.0) * (0.05 + 0.7 * fr) + spec;
+${MAIN_END}`,
       after: steps('Polish', POL_STEPS, 0) + '<div class="tip">In engines the glass is usually a <b>second mesh component</b> with a translucent/additive material, and the liquid uses a slightly smaller mesh or a vertex push like above. Pushing along normals in the vertex shader (Unreal: World Position Offset) means you only need one mesh asset.</div>',
     },
     {
@@ -1726,17 +1824,42 @@ col = vec3(0.7, 0.85, 1.0) * (0.05 + 0.7 * fr) + spec;`,
         { name: 'r', label: 'rim', min: 0, max: 1.5, step: 0.01, value: 0.7 },
       ],
       shader: (v) => liqSpec({ fill: 0.65, grad: v.g, rim: v.r, liq: LIQ.blue }),
-      code: (v) => `float h = clamp(vRel.y / 2.6 + 0.5, 0.0, 1.0);        // 0 bottom → 1 top
+      code: (v) => `${top(FTOP, 'vRel', 'vNormal', 'vWorld', 'uCamPos')}
+${uniform('vec3', 'uLiquid', 'liquid colour (a material setting)')}
+${uniform('vec3', 'uDeep', 'darker colour for the bottom (a material setting)')}
+
+${IN_MAIN}
+${N_}
+${V_}
+${L_}
+// 0 at the bottom of the flask → 1 at the top (it's 2.6 tall)
+float h = clamp(vRel.y / 2.6 + 0.5, 0.0, 1.0);
+// depth gradient: dark at the bottom → liquid colour at the top;
+// ${f(v.g, 2)} = how much of the gradient to use (0 = none)
 vec3 c = mix(uDeep, uLiquid, mix(1.0, h, ${f(v.g, 2)}));
-col  = c * light;
-col += uLiquid * ${f(v.r, 2)} * pow(1.0 - max(dot(N, V), 0.0), 3.0);`,
+// simple lighting: brighter where the surface faces the light
+float light = 0.3 + 0.7 * max(dot(N, L), 0.0);
+// lit colour
+vec3 col = c * light;
+// rim: extra liquid colour where the surface turns side-on to us
+col += uLiquid * ${f(v.r, 2)} * pow(1.0 - max(dot(N, V), 0.0), 3.0);
+${MAIN_END}`,
       after: steps('Polish', POL_STEPS, 1) + '<div class="tip">Note that the gradient uses <code>vRel</code> (world-relative), so the dark part stays at the <b>bottom</b> even when the bottle tilts, just like real settled colour.</div>',
     },
     {
       title: 'Foam / meniscus line',
       body: `<p>Real liquids have a <b>light line</b> where they meet the glass (the meniscus), and drinks have foam. We already know how far below the surface each pixel is: <code>above</code> (negative under the surface). A thin band near 0 is the foam:</p>
-<pre class="code">float foam = smoothstep(-width, -width * 0.5, above);
-col = mix(col, foamColour, foam);</pre>
+<pre class="code">${top(FTOP, 'vAbove', uniform('float', 'uFoam', 'foam band width (a material setting)'), uniform('vec3', 'uFoamCol', 'foam colour (a material setting)'))}
+${IN_MAIN}
+// the colour so far (the liquid shading from before; plain red here)
+vec3 col = vec3(0.95, 0.22, 0.32);
+// how far above the surface: negative under it (above 0 was discarded)
+float above = vAbove;
+// 0 deep down → 1 within half a band of the surface
+float foam = smoothstep(-uFoam, -uFoam * 0.5, above);
+// blend the foam colour in by that amount
+col = mix(col, uFoamCol, foam);
+${MAIN_END}</pre>
 <p>It shows on <b>both</b> faces: on the side (a ring around the glass) and on the far edge of the fake surface, so it frames the whole top.</p>`,
       controls: [{ name: 'w', label: 'foam width', min: 0, max: 0.3, step: 0.005, value: 0.12 }],
       shader: (v) => liqSpec({ fill: 0.6, foam: v.w, auto: 0.3, ...BOBA }),
@@ -1749,8 +1872,20 @@ col = mix(col, foamColour, foam);</pre>
 <p>Because the coordinates come from <code>vRel</code> (world-relative), the bubbles rise <b>straight up in the world</b>, even when the bottle is tilted.</p>`,
       controls: [{ name: 't', label: 'bottle tilt', min: -0.8, max: 0.8, step: 0.01, value: 0.5 }],
       shader: (v) => liqSpec({ fill: 0.7, bub: 1, tilt: v.t, liq: LIQ.amber, foam: 0.06 }),
-      code: `float b = voronoi(vec2(dot(vRel.xz, camRight), vRel.y - uTime * 0.35) * 3.5);
-col += (1.0 - smoothstep(0.06, 0.13, b)) * 0.6;   // small bright dots`,
+      code: `${top(FTOP, 'vRel', 'uTime')}
+${uniform('vec2', 'uCamRight', 'camera\'s right direction, flattened to x/z (so dots spread across the screen)')}
+
+${decl('voronoi')}
+
+${IN_MAIN}
+// the colour so far (the liquid shading from before; plain amber here)
+vec3 col = vec3(1.0, 0.62, 0.15);
+// pattern coordinates: across the screen × height in the world;
+// "− uTime" slides the pattern up, so the bubbles rise
+float b = voronoi(vec2(dot(vRel.xz, uCamRight), vRel.y - uTime * 0.35) * 3.5);
+// near a dot (small b) → add a small bright spot
+col += (1.0 - smoothstep(0.06, 0.13, b)) * 0.6;
+${MAIN_END}`,
       after: steps('Polish', POL_STEPS, 3) + '<div class="tip">Bubbles here are painted on the <b>side</b> faces (front faces), so they look like bubbles clinging to and rising along the glass. That\'s exactly where you see them in a real glass.</div>',
     },
     {
@@ -1759,24 +1894,43 @@ col += (1.0 - smoothstep(0.06, 0.13, b)) * 0.6;   // small bright dots`,
 <p>Same voronoi trick with bigger cells and a sharper edge (round blobs), masked to the <b>bottom</b> of the liquid with <code>vRel.y</code>. A light spot in each pearl's centre makes them glossy.</p>`,
       controls: [{ name: 'fr', label: 'fill', min: 0.2, max: 0.95, step: 0.01, value: 0.75 }],
       shader: (v) => liqSpec({ fill: v.fr, boba: 1, foam: 0.1, auto: 0.3, ...BOBA }),
-      code: `float pb = voronoi(vec2(dot(vRel.xz, camRight), vRel.y) * 2.4);
-// round blobs…
+      code: `${top(FTOP, 'vRel')}
+${uniform('vec2', 'uCamRight', 'camera\'s right direction, flattened to x/z (so blobs spread across the screen)')}
+
+${decl('voronoi')}
+
+${IN_MAIN}
+// the colour so far (the milky tea shading from before)
+vec3 col = vec3(0.86, 0.66, 0.45);
+// bigger cells than the bubbles, and no time: the pearls stay put
+float pb = voronoi(vec2(dot(vRel.xz, uCamRight), vRel.y) * 2.4);
+// round blobs: 1 close to a cell's seed, 0 elsewhere…
 float pearl = 1.0 - smoothstep(0.3, 0.36, pb);
-// …only near the bottom
+// …only near the bottom of the liquid
 pearl *= 1.0 - smoothstep(-0.45, -0.1, vRel.y);
-// almost black, with a glossy centre spot
-vec3 pearlCol = vec3(0.07, 0.035, 0.03)
-              + 0.55 * (1.0 - smoothstep(0.03, 0.11, pb));
-col = mix(col, pearlCol, pearl);`,
+// almost black tapioca colour…
+vec3 pearlCol = vec3(0.07, 0.035, 0.03);
+// …plus a glossy light spot in each pearl's centre
+pearlCol += 0.55 * (1.0 - smoothstep(0.03, 0.11, pb));
+// paint the pearls over the tea
+col = mix(col, pearlCol, pearl);
+${MAIN_END}`,
       after: steps('Polish', POL_STEPS, 4) + '<div class="tip">Want pearls that actually tumble? Use small real meshes (or particles) inside, driven by the same wobble numbers. Keep them under the foam line so the fake-surface depth problem stays hidden.</div>',
     },
     {
       title: 'Jelly squash (vertex)',
       body: `<p>A cute container (a bear, a slime, a potion with personality) should <b>bounce</b> when it lands or gets shaken. That's another <b>vertex shader</b> ${stage('v')} job: stretch it up and squeeze it sideways (or the opposite), keeping roughly the same volume:</p>
-<pre class="code">vec3 s = vec3(1.0 - squash * 0.5, 1.0 + squash, 1.0 - squash * 0.5);
+<pre class="code">${top(VTOP, 'aPos', 'aNormal', uniform('float', 'uSquash', 'how squashed: + taller, − flatter (from the script)'))}
+${IN_MAIN}
+${POS}
+${NRM}
+// stretch y by uSquash, squeeze x and z by half as much (volume stays about the same)
+vec3 s = vec3(1.0 - uSquash * 0.5, 1.0 + uSquash, 1.0 - uSquash * 0.5);
+// scale the corner
 pos *= s;
-normal = normalize(normal / s);   // keep lighting correct</pre>
-<p><code>squash</code> comes from <b>a second spring in the script</b> ${stage('c')}, kicked by <b>vertical</b> acceleration (landing, jumping), exactly like the wobble spring. Here it's faked with a decaying sine on a loop.</p>`,
+// normals get the opposite scale, so lighting stays correct
+normal = normalize(normal / s);</pre>
+<p><code>uSquash</code> comes from <b>a second spring in the script</b> ${stage('c')}, kicked by <b>vertical</b> acceleration (landing, jumping), exactly like the wobble spring. Here it's faked with a decaying sine on a loop.</p>`,
       controls: [{ name: 'j', label: 'bounce strength', min: 0, max: 0.3, step: 0.01, value: 0.15 }],
       shader: (v) => liqSpec({ fill: 0.6, jelly: v.j, boba: 1, foam: 0.1, ...BOBA }),
       after: steps('Polish', POL_STEPS, 5) + '<div class="tip">Why <code>normal / s</code>? When you stretch a shape, its normals must be squashed the <i>opposite</i> way to stay perpendicular to the surface (it\'s the inverse-transpose rule, simplified for a pure scale).</div>',

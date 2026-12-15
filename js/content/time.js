@@ -1,6 +1,23 @@
 // Topic — Time & animation: uTime, oscillation, scrolling, phase, easing, flipbooks.
 // Core idea: a shader has no memory, so every animation is "a picture as a function of time".
-import { tf, q, distinct, f, n, G, shaderView } from './_kit.js';
+import { tf, q, distinct, f, n, G, shaderView, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
+
+// ------------------------------------------------------------------ display snippets
+const UTIME = uniform('float', 'uTime', 'seconds since start (the app sends it every frame)');
+/** The topic's ball() helper, written out with comments (display only). */
+const BALL_DECL = `// 1 inside a soft-edged circle (centre c, radius r), 0 outside
+float ball(vec2 uv, vec2 c, float r) {
+  // distance from the centre, turned into 1 inside → 0 outside with a soft edge
+  return 1.0 - smoothstep(r - 0.012, r + 0.004, length(uv - c));
+}`;
+/** A complete, commented fragment snippet using uTime: app inputs, uTime, extra globals, main() body. */
+const fragT = (body, extra = '') => `${FRAG_TOP}\n${UTIME}\n${extra ? extra + '\n' : ''}\n${MAIN_START}\n${body}\n${MAIN_END}`;
+/** Same, drawing the yellow ball at x = 0.1 + 0.8 * x (body must define float x, 0..1). */
+const fragBall = (body, extra = '') => fragT(`${body}
+// draw the ball: x = 0 → left (0.1), x = 1 → right (0.9)
+col = mix(col, vec3(1.0, 0.83, 0.47), ball(uv, vec2(0.1 + 0.8 * x, 0.5), 0.07));`, `${extra ? extra + '\n\n' : ''}${BALL_DECL}`);
+/** Code that only uses uTime (no uv / col): uniform + main() body. */
+const timeOnly = (body) => `// ── at the top of the fragment shader ──\n${UTIME}\n\n// ── inside main() ──\n${body}`;
 
 const fr = (x) => x - Math.floor(x);
 const r2 = (x) => +(+x).toFixed(3);
@@ -74,7 +91,8 @@ export default {
 <p>Here the slider stands in for <code>uTime</code>. Watch what happens if we use it directly as brightness:</p>`,
           controls: [{ name: 't', label: 'uTime (seconds)', min: 0, max: 5, step: 0.1, value: 0.4 }],
           shader: (v) => ({ frag: 'col = vec3(uT);', uniforms: { uT: v.t } }),
-          code: (v) => `col = vec3(uTime);   // = vec3(${f(v.t, 1)})${v.t > 1 ? '  → above 1.0, clipped to white' : ''}`,
+          code: (v) => fragT(`// brightness = seconds since start: right now vec3(${f(v.t, 1)})${v.t > 1 ? '\n// (above 1.0, so it is clipped to white)' : ''}
+col = vec3(uTime);`),
           after: '<div class="note">Raw <code>uTime</code> grows forever. After one second it\'s already "too bright" and just stays white. We need to <b>shape</b> time before using it.</div>',
         },
         {
@@ -83,7 +101,10 @@ export default {
 <p>That's a <b>loop</b>. Here it fills a progress bar (this one runs on the real clock):</p>`,
           shader: { frag: 'float t = fract(uTime);\ncol = vec3(0.1) + vec3(0.3, 0.6, 1.0) * step(uv.x, t) * step(abs(uv.y - 0.5), 0.15);' },
           graph: graphT([{ f: (t) => fr(t), label: 'fract(t)' }], 4, -0.1, 1.1),
-          code: 'float t = fract(uTime);   // 0 → 1, 0 → 1, …\ncol = vec3(step(uv.x, t));  // bar fills up every second',
+          code: fragT(`// keep only what's after the dot: 0 → 1, 0 → 1, … once per second
+float t = fract(uTime);
+// white left of t, black right of it: a bar that fills every second
+col = vec3(step(uv.x, t));`),
         },
         {
           title: 'A frame = a function of time',
@@ -94,7 +115,10 @@ export default {
             { spec: ballX('fract(t)'), label: 'live: t = uTime' },
             { spec: (v) => ({ ...ballX('fract(t)', 'uT'), uniforms: { uT: v.t } }), label: 'scrubbed: t = slider' },
           ],
-          code: (v) => `float t = uTime;            // scrub: ${f(v.t, 2)}\nfloat x = fract(t);         // = ${f(fr(v.t), 2)}\n// ball drawn at x`,
+          code: (v) => fragBall(`// the time this frame shows (scrubbed: ${f(v.t, 2)})
+float t = uTime;
+// where the ball is at that time: ${f(fr(v.t), 2)}
+float x = fract(t);`),
           after: '<div class="analogy">🎞️ <b>Analogy:</b> a flip-book where you can open <i>any</i> page instantly, because each page is described by a formula of the page number. No page depends on the previous one.</div>',
         },
         {
@@ -104,7 +128,8 @@ export default {
 <div class="note">Loop length = <b>1 / speed</b> seconds.</div>`,
           controls: [{ name: 's', label: 'speed', min: 0.25, max: 3, step: 0.25, value: 0.5 }],
           shader: (v) => ({ ...ballX('fract(t * uS)'), uniforms: { uS: v.s } }),
-          code: (v) => `float x = fract(uTime * ${f(v.s, 2)});\n// loops every ${n(1 / v.s, 2)} s`,
+          code: (v) => fragBall(`// ${f(v.s, 2)} loops per second: one loop every ${n(1 / v.s, 2)} s
+float x = fract(uTime * ${f(v.s, 2)});`),
           quiz: { q: 'You want a loop that lasts 4 seconds. Which code?', options: ['fract(uTime * 4.0)', 'fract(uTime * 0.25)', 'fract(uTime) * 4.0'], answer: 1, explain: 'Loop length = 1 / speed. 1 / 0.25 = 4 seconds. (×4 would loop 4 times per second.)' },
         },
         {
@@ -202,29 +227,38 @@ export default {
 <p>Colours want 0..1, so we remap: <code>0.5 + 0.5 * sin(t)</code> goes 0..1.</p>`,
           shader: { frag: 'float b = 0.5 + 0.5 * sin(uTime * 2.0);\ncol = vec3(b, 0.4 * b, 0.6);' },
           graph: graphT([{ f: (t) => Math.sin(t), label: 'sin(t)' }, { f: (t) => 0.5 + 0.5 * Math.sin(t), label: '0.5 + 0.5*sin(t)', dash: [5, 4] }], 12.6),
-          code: 'float b = 0.5 + 0.5 * sin(uTime * 2.0);  // 0..1, smooth\ncol = vec3(b, 0.4 * b, 0.6);',
+          code: fragT(`// sin swings −1..1; × 0.5 + 0.5 turns that into a smooth 0..1
+float b = 0.5 + 0.5 * sin(uTime * 2.0);
+// b pulses the red and green, blue stays: purple ↔ orange-pink
+col = vec3(b, 0.4 * b, 0.6);`),
           after: '<div class="note">sin repeats every <b>2π ≈ 6.28</b> units. Look at the graph: one full up-and-down takes 6.28 on the t axis.</div>',
         },
         {
           title: 'Speed',
           body: `<p>Multiply time inside: <code>sin(uTime * speed)</code>. Bigger speed = faster wobble. One full cycle (the <b>period</b>) now takes:</p>
-<pre class="code">period = 2π / speed   (seconds)</pre>`,
+<pre class="math">period = 2π / speed   (seconds)</pre>`,
           controls: [{ name: 'k', label: 'speed', min: 0.5, max: 8, step: 0.5, value: 3 }],
           shader: (v) => T('float y = 0.5 + 0.3 * sin(uTime * uK);\ncol = stage(uv);\ncol = mix(col, vec3(1.0, 0.83, 0.47), ball(uv, vec2(0.5, y), 0.08));', { uK: v.k }),
           graph: { fns: (v) => [{ f: (t) => Math.sin(t * v.k), label: `sin(t*${n(v.k)})` }], opts: { xmin: 0, xmax: 4, ymin: -1.2, ymax: 1.2 } },
-          code: (v) => `float y = 0.5 + 0.3 * sin(uTime * ${f(v.k)});\n// period = 6.283 / ${n(v.k)} = ${n(G.TAU / v.k, 2)} s`,
+          code: (v) => fragT(`// height: 0.5 ± 0.3, one full bob every 6.283 / ${n(v.k)} = ${n(G.TAU / v.k, 2)} s
+float y = 0.5 + 0.3 * sin(uTime * ${f(v.k)});
+// draw the ball at that height
+col = mix(col, vec3(1.0, 0.83, 0.47), ball(uv, vec2(0.5, y), 0.08));`, BALL_DECL),
         },
         {
           title: 'Amplitude and centre',
           body: `<p>The full recipe for a bobbing value:</p>
-<pre class="code">value = centre + amplitude * sin(uTime * speed)</pre>
+<pre class="math">value = centre + amplitude × sin(uTime × speed)</pre>
 <ul><li><b>centre</b>: where it rests</li><li><b>amplitude</b>: how far it swings each way</li><li><b>speed</b>: how fast</li></ul>`,
           controls: [
             { name: 'c', label: 'centre', min: 0.2, max: 0.8, step: 0.05, value: 0.5 },
             { name: 'a', label: 'amplitude', min: 0, max: 0.4, step: 0.05, value: 0.2 },
           ],
           shader: (v) => T('float y = uC + uA * sin(uTime * 3.0);\ncol = stage(uv);\ncol = mix(col, vec3(0.4, 0.8, 1.0), step(abs(uv.y - uC), 0.003));\ncol = mix(col, vec3(1.0, 0.83, 0.47), ball(uv, vec2(0.5, y), 0.07));', { uC: v.c, uA: v.a }),
-          code: (v) => `float y = ${f(v.c, 2)} + ${f(v.a, 2)} * sin(uTime * 3.0);\n// swings between ${n(v.c - v.a, 2)} and ${n(v.c + v.a, 2)}`,
+          code: (v) => fragT(`// rests at ${f(v.c, 2)}, swings ${f(v.a, 2)} each way: between ${n(v.c - v.a, 2)} and ${n(v.c + v.a, 2)}
+float y = ${f(v.c, 2)} + ${f(v.a, 2)} * sin(uTime * 3.0);
+// draw the ball at that height
+col = mix(col, vec3(1.0, 0.83, 0.47), ball(uv, vec2(0.5, y), 0.07));`, BALL_DECL),
         },
         {
           title: 'Speed (time) vs frequency (space)',
@@ -240,17 +274,26 @@ export default {
             { spec: (v) => ({ frag: 'col = vec3(0.5 + 0.5 * sin(uv.x * uF));', uniforms: { uF: v.fq } }), label: '<code>sin(uv.x * freq)</code>' },
             { spec: (v) => ({ frag: 'col = vec3(0.5 + 0.5 * sin(uTime * uS));', uniforms: { uS: v.sp } }), label: '<code>sin(uTime * speed)</code>' },
           ],
-          code: (v) => `sin(uv.x * ${f(v.fq)})     // ${n(v.fq / G.TAU, 1)} stripes across\nsin(uTime * ${f(v.sp)})   // ${n(v.sp / G.TAU, 2)} pulses per second`,
+          code: (v) => fragT(`// left: depends on position only → ${n(v.fq / G.TAU, 1)} still stripes across
+float left = 0.5 + 0.5 * sin(uv.x * ${f(v.fq)});
+// right: depends on time only → ${n(v.sp / G.TAU, 2)} pulses per second, same everywhere
+float right = 0.5 + 0.5 * sin(uTime * ${f(v.sp)});
+// show the left one (the right picture uses \`right\`)
+col = vec3(left);`),
           after: '<div class="tip">💡 In physics, "frequency" in time = cycles per second (Hz) = <code>speed / 2π</code>. In shader code people say "frequency" for the uv multiplier and "speed" for the time multiplier. Combine both in the next lesson to get moving waves!</div>',
         },
         {
           title: 'Choosing a period',
           body: `<p>Artists think in seconds: "pulse every 2 seconds". Turn that into a speed:</p>
-<pre class="code">speed = 2π / period  →  sin(uTime * TAU / 2.0)</pre>
+<pre class="math">speed = 2π / period
+period 2 s  →  speed = 2π / 2  →  sin(uTime × TAU / 2.0)</pre>
 <p><code>TAU</code> (= 2π ≈ 6.283) is handy: <code>sin(uTime * TAU)</code> has a period of exactly <b>1 second</b>.</p>`,
           controls: [{ name: 'p', label: 'period (seconds)', min: 0.5, max: 4, step: 0.5, value: 2 }],
           shader: (v) => ({ frag: 'float b = 0.5 + 0.5 * sin(uTime * TAU / uP);\ncol = vec3(0.2, 0.5, 1.0) * b;', uniforms: { uP: v.p } }),
-          code: (v) => `float b = 0.5 + 0.5 * sin(uTime * TAU / ${f(v.p, 1)});\n// speed = ${n(G.TAU / v.p, 2)}, one pulse every ${n(v.p)} s`,
+          code: (v) => fragT(`// speed = TAU / ${f(v.p, 1)} = ${n(G.TAU / v.p, 2)} → one pulse every ${n(v.p)} s, as 0..1
+float b = 0.5 + 0.5 * sin(uTime * TAU / ${f(v.p, 1)});
+// a blue that brightens and dims with b
+col = vec3(0.2, 0.5, 1.0) * b;`, decl('TAU')),
           quiz: { q: 'What is the period of <code>sin(uTime * PI)</code>?', options: ['π seconds', '1 second', '2 seconds'], answer: 2, explain: 'period = 2π / speed = 2π / π = 2 seconds.' },
         },
       ],
@@ -356,11 +399,19 @@ export default {
         {
           title: 'Translate… over time',
           body: `<p>You already know <code>uv - offset</code> moves a picture by <code>+offset</code>. Make the offset grow with time and the picture <b>slides continuously</b>:</p>
-<pre class="code">vec2 p = uv - vec2(uTime * speed, 0.0);</pre>
+<pre class="code">${fragT(`// how fast it slides, in uv units per second
+float speed = 0.25;
+// the offset grows with time → the picture keeps sliding right
+vec2 p = uv - vec2(uTime * speed, 0.0);
+// read the (repeating) texture at the shifted position
+col = texture2D(uTex, p).rgb;`, uniform('sampler2D', 'uTex', 'the picture (a repeating texture set by the app)'))}</pre>
 <p>Because the texture <b>repeats</b>, it never runs out — a conveyor belt.</p>`,
           controls: [{ name: 's', label: 'speed', min: -1, max: 1, step: 0.05, value: 0.25 }],
           shader: (v) => ({ frag: 'vec2 p = uv - vec2(uTime * uS, 0.0);\ncol = texture2D(uTex, p).rgb;', textures: { uTex: { name: 'letterF', wrap: 'repeat' } }, uniforms: { uS: v.s } }),
-          code: (v) => `vec2 p = uv - vec2(uTime * ${f(v.s, 2)}, 0.0);\ncol = texture2D(uTex, p).rgb;\n// moves ${v.s > 0 ? 'RIGHT' : v.s < 0 ? 'LEFT' : 'nowhere'}`,
+          code: (v) => fragT(`// offset grows by ${f(v.s, 2)} every second → the picture moves ${v.s > 0 ? 'RIGHT' : v.s < 0 ? 'LEFT' : 'nowhere'}
+vec2 p = uv - vec2(uTime * ${f(v.s, 2)}, 0.0);
+// read the texture at the shifted position
+col = texture2D(uTex, p).rgb;`, uniform('sampler2D', 'uTex', 'the picture (a repeating texture set by the app)')),
           after: '<div class="note">Same backwards rule as translation: <b>minus</b> → moves along +speed. <b>plus</b> → moves the other way.</div>',
         },
         {
@@ -371,14 +422,23 @@ export default {
             { name: 'y', label: 'velocity.y', min: -0.5, max: 0.5, step: 0.05, value: 0.1 },
           ],
           shader: (v) => ({ frag: 'vec2 p = uv - uTime * uV;\ncol = texture2D(uTex, p * 2.0).rgb;', textures: { uTex: { name: 'checker', wrap: 'repeat' } }, uniforms: { uV: [v.x, v.y] } }),
-          code: (v) => `vec2 vel = vec2(${f(v.x, 2)}, ${f(v.y, 2)});\nvec2 p = uv - uTime * vel;\ncol = texture2D(uTex, p * 2.0).rgb;`,
+          code: (v) => fragT(`// velocity: the way (and how fast) the picture should move
+vec2 vel = vec2(${f(v.x, 2)}, ${f(v.y, 2)});
+// minus a growing offset → the picture moves along vel
+vec2 p = uv - uTime * vel;
+// read the texture there (× 2 = smaller checks, 2 per side)
+col = texture2D(uTex, p * 2.0).rgb;`, uniform('sampler2D', 'uTex', 'the picture (a repeating texture set by the app)')),
         },
         {
           title: 'Speed = uv units per second',
           body: `<p>Speed 0.25 means the texture moves <b>0.25 of the square per second</b>. So it takes 1 / 0.25 = <b>4 seconds</b> to slide one full tile.</p>
 <p>Distance after t seconds = <b>t × speed</b>.</p>`,
           shader: { frag: 'vec2 p = uv - vec2(uTime * 0.25, 0.0);\ncol = texture2D(uTex, p).rgb;\ncol = mix(col, vec3(1.0), step(abs(uv.x - 0.5), 0.004));', textures: { uTex: { name: 'letterF', wrap: 'repeat' } } },
-          code: 'vec2 p = uv - vec2(uTime * 0.25, 0.0);\n// after 1 s: moved 0.25   after 4 s: one full tile',
+          code: fragT(`// moves 0.25 per second: after 1 s it has moved 0.25,
+// after 4 s one full tile
+vec2 p = uv - vec2(uTime * 0.25, 0.0);
+// read the texture at the shifted position
+col = texture2D(uTex, p).rgb;`, uniform('sampler2D', 'uTex', 'the picture (a repeating texture set by the app)')),
           quiz: { q: 'A river texture scrolls with <code>uTime * 0.1</code>. How long until it has moved one full tile?', options: ['0.1 s', '1 s', '10 s'], answer: 2, explain: '1 / 0.1 = 10 seconds.' },
         },
         {
@@ -389,7 +449,12 @@ export default {
             { name: 'b', label: 'layer 2 speed', min: 0, max: 0.4, step: 0.02, value: 0.18 },
           ],
           shader: (v) => ({ frag: 'float n1 = fbm(uv * 3.0 - vec2(uTime * uA, 0.0));\nfloat n2 = fbm(uv * 6.0 - vec2(uTime * uB, uTime * 0.05));\ncol = mix(vec3(0.1, 0.2, 0.45), vec3(0.95), smoothstep(0.45, 0.8, n1 * 0.6 + n2 * 0.5));', uniforms: { uA: v.a, uB: v.b } }),
-          code: (v) => `float n1 = fbm(uv * 3.0 - vec2(uTime * ${f(v.a, 2)}, 0.0)); // big, slow\nfloat n2 = fbm(uv * 6.0 - vec2(uTime * ${f(v.b, 2)}, uTime * 0.05)); // small, fast\ncol = mix(sky, white, smoothstep(0.45, 0.8, n1 * 0.6 + n2 * 0.5));`,
+          code: (v) => fragT(`// layer 1: big cloud shapes (× 3), scrolling at ${f(v.a, 2)} per second
+float n1 = fbm(uv * 3.0 - vec2(uTime * ${f(v.a, 2)}, 0.0));
+// layer 2: smaller detail (× 6), scrolling at ${f(v.b, 2)} and drifting up a little
+float n2 = fbm(uv * 6.0 - vec2(uTime * ${f(v.b, 2)}, uTime * 0.05));
+// add the layers; smoothstep turns the thick parts white, the rest stays sky blue
+col = mix(vec3(0.1, 0.2, 0.45), vec3(0.95), smoothstep(0.45, 0.8, n1 * 0.6 + n2 * 0.5));`, decl('fbm')),
           after: '<div class="tip">💡 Unreal\'s <b>Panner</b> node and Shader Graph\'s Tiling And Offset + Time do exactly this. Panner\'s "Speed X/Y" = your velocity (it uses +, so check which way it goes!).</div>',
         },
       ],
@@ -492,7 +557,13 @@ export default {
 <p>Each ball below gets phase = <code>index × step</code>. Drag the step.</p>`,
           controls: [{ name: 'p', label: 'phase step (radians)', min: 0, max: 3.14, step: 0.05, value: 0.8 }],
           shader: (v) => T('col = stage(uv);\nfor (int i = 0; i < 5; i++) {\n  float fi = float(i);\n  float y = 0.5 + 0.3 * sin(uTime * 2.0 - fi * uP);\n  col = mix(col, vec3(1.0, 0.83 - fi * 0.12, 0.47 + fi * 0.1), ball(uv, vec2(0.1 + fi * 0.2, y), 0.06));\n}', { uP: v.p }),
-          code: (v) => `// ball i (0..4):\nfloat y = 0.5 + 0.3 * sin(uTime * 2.0 - float(i) * ${f(v.p, 2)});`,
+          code: (v) => fragT(`// five balls, i = 0 … 4
+for (int i = 0; i < 5; i++) {
+  // ball i is ${f(v.p, 2)} × i radians behind ball 0 in the cycle
+  float y = 0.5 + 0.3 * sin(uTime * 2.0 - float(i) * ${f(v.p, 2)});
+  // draw ball i at x = 0.1, 0.3, … 0.9
+  col = mix(col, vec3(1.0, 0.83, 0.47), ball(uv, vec2(0.1 + float(i) * 0.2, y), 0.06));
+}`, BALL_DECL),
           after: '<div class="note">Phase 0 → all in sync. Small steps → a smooth wave rolls along the row. Phase 2π (6.28) → back in sync, because sin repeats.</div>',
         },
         {
@@ -501,12 +572,16 @@ export default {
 <p><code>k</code> controls how many waves fit (spatial frequency).</p>`,
           controls: [{ name: 'k', label: 'k (waves across)', min: 2, max: 40, step: 1, value: 15 }],
           shader: (v) => ({ frag: 'float w = 0.5 + 0.5 * sin(uv.x * uK - uTime * 3.0);\ncol = mix(vec3(0.05, 0.1, 0.3), vec3(0.4, 0.8, 1.0), w);', uniforms: { uK: v.k } }),
-          code: (v) => `float w = 0.5 + 0.5 * sin(uv.x * ${f(v.k)} - uTime * 3.0);`,
+          code: (v) => fragT(`// the phase comes from the position: each column is a bit behind
+// its left neighbour → a wave that travels (as 0..1)
+float w = 0.5 + 0.5 * sin(uv.x * ${f(v.k)} - uTime * 3.0);
+// dark blue troughs, light blue crests
+col = mix(vec3(0.05, 0.1, 0.3), vec3(0.4, 0.8, 1.0), w);`),
         },
         {
           title: 'Which way does it travel?',
           body: `<p>Follow one crest (bright line). A crest is where the inside of the sin stays the same value:</p>
-<pre class="code">uv.x * k - uTime = constant
+<pre class="math">uv.x × k − uTime = constant
 → uv.x = (constant + uTime) / k</pre>
 <p>As uTime grows, uv.x grows → the crest moves <b>right</b>.</p>
 <ul><li><code>sin(uv.x * k - uTime)</code> → moves <b>right</b> (towards +x)</li><li><code>sin(uv.x * k + uTime)</code> → moves <b>left</b></li></ul>`,
@@ -520,13 +595,27 @@ export default {
         {
           title: 'Random phase per object',
           body: `<p>Want 100 lights that twinkle <b>out of sync</b>? Give each cell its own random phase with a hash of its cell id:</p>
-<pre class="code">vec2 id = floor(uv * 6.0);          // which cell
-float ph = hash(id) * TAU;          // random 0..2π
-float b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);</pre>
+<pre class="code">${fragT(`// which cell of a 6×6 grid this pixel is in
+vec2 id = floor(uv * 6.0);
+// a random phase per cell: 0 .. 2π
+float ph = hash(id) * TAU;
+// every cell pulses at the same speed, but starts at its own point
+float b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);
+// show the brightness
+col = vec3(b);`, decl('TAU', 'hash'))}</pre>
 <p>Drag the slider from "all in sync" to "fully random".</p>`,
           controls: [{ name: 'r', label: 'randomness', min: 0, max: 1, step: 0.05, value: 1 }],
           shader: (v) => ({ frag: 'vec2 id = floor(uv * 6.0);\nvec2 cuv = fract(uv * 6.0) - 0.5;\nfloat ph = hash(id) * TAU * uR;\nfloat b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);\ncol = vec3(1.0, 0.85, 0.4) * b * (1.0 - smoothstep(0.2, 0.35, length(cuv)));', uniforms: { uR: v.r } }),
-          code: (v) => `float ph = hash(id) * TAU * ${f(v.r, 2)};\nfloat b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);`,
+          code: (v) => fragT(`// which cell of a 6×6 grid
+vec2 id = floor(uv * 6.0);
+// position inside the cell, centred: −0.5..0.5
+vec2 cuv = fract(uv * 6.0) - 0.5;
+// random phase per cell, scaled by the slider (0 = all in sync)
+float ph = hash(id) * TAU * ${f(v.r, 2)};
+// pulse 0..1, shifted by this cell's phase
+float b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);
+// a soft yellow light in the middle of the cell, brightness b
+col = vec3(1.0, 0.85, 0.4) * b * (1.0 - smoothstep(0.2, 0.35, length(cuv)));`, decl('TAU', 'hash')),
           after: '<div class="tip">💡 In engines, per-instance random values (particle ID, object position, vertex colour) are the usual phase source, so copies of the same material don\'t blink together.</div>',
         },
       ],
@@ -629,7 +718,9 @@ float b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);</pre>
             fns: (v) => [{ f: [(t) => fr(t), (t) => fr(t) * 2, (t) => fr(t) * 2 - 1, (t) => Math.abs(fr(t) * 2 - 1)][v.s], label: ['fract(t)', 'fract(t) * 2', 'fract(t) * 2 - 1', 'abs(fract(t) * 2 - 1)'][v.s] }],
             opts: { xmin: 0, xmax: 3, ymin: -1.2, ymax: 2.2 },
           },
-          code: (v) => ['// 0 → 1, jump back\nfract(t)', '// 0 → 2, jump back\nfract(t) * 2.0', '// −1 → 1: now centred on zero\nfract(t) * 2.0 - 1.0', '// abs folds the negative half up:\n// 1 → 0 → 1  =  ping-pong!\nabs(fract(t) * 2.0 - 1.0)'][v.s],
+          code: (v) => timeOnly(`// t = time in seconds
+float t = uTime;
+${['// 0 → 1, jump back\nfloat x = fract(t);', '// 0 → 2, jump back\nfloat x = fract(t) * 2.0;', '// −1 → 1: now centred on zero\nfloat x = fract(t) * 2.0 - 1.0;', '// abs folds the negative half up:\n// 1 → 0 → 1  =  ping-pong!\nfloat x = abs(fract(t) * 2.0 - 1.0);'][v.s]}`),
           shader: ballX('abs(fract(t * 0.5) * 2.0 - 1.0)'),
           after: '<div class="note"><code>abs(fract(t) * 2.0 - 1.0)</code> is a classic. <code>1.0 - </code> that starts at 0 instead of 1.</div>',
         },
@@ -640,7 +731,8 @@ float b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);</pre>
           controls: [{ name: 'k', label: 'k', min: 0.2, max: 5, step: 0.1, value: 3 }],
           shader: (v) => ({ ...ballX('pow(fract(t * 0.5), uK)'), uniforms: { uK: v.k } }),
           graph: { fns: (v) => [{ f: (x) => Math.pow(x, v.k), label: `pow(x, ${n(v.k)})` }, { f: (x) => x, color: '#4a4f63' }], opts: { xmin: 0, xmax: 1, ymin: -0.05, ymax: 1.05 } },
-          code: (v) => `float x = pow(fract(uTime * 0.5), ${f(v.k, 1)});  // ${v.k > 1.05 ? 'ease in' : v.k < 0.95 ? 'ease out' : 'linear'}`,
+          code: (v) => fragBall(`// loop 0..1 every 2 s, bent by pow: ${v.k > 1.05 ? 'ease in (slow start)' : v.k < 0.95 ? 'ease out (slow end)' : 'linear'}
+float x = pow(fract(uTime * 0.5), ${f(v.k, 1)});`),
         },
         {
           title: 'Flashes and heartbeats',
@@ -658,7 +750,12 @@ float b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);</pre>
           title: 'Mix and match',
           body: `<p>Shaping functions chain like Lego: <b>loop</b> (fract) → <b>fold</b> (ping-pong) → <b>ease</b> (smoothstep). Result: a smooth back-and-forth that rests at each end.</p>`,
           shader: ballX('smoothstep(0.0, 1.0, abs(fract(t * 0.4) * 2.0 - 1.0))'),
-          code: 'float t = fract(uTime * 0.4);        // loop every 2.5 s\nt = abs(t * 2.0 - 1.0);               // there and back\nt = smoothstep(0.0, 1.0, t);          // ease at the ends\n// x position = mix(0.1, 0.9, t)',
+          code: fragBall(`// loop 0..1 every 2.5 s
+float t = fract(uTime * 0.4);
+// fold into there and back: 1 → 0 → 1
+t = abs(t * 2.0 - 1.0);
+// ease: slow down at both ends
+float x = smoothstep(0.0, 1.0, t);`),
           quiz: { q: 'Which line makes a value go 1 → 0 → 1 once per second?', options: ['fract(uTime)', 'abs(fract(uTime) * 2.0 - 1.0)', 'sin(uTime)'], answer: 1, explain: 'That\'s the ping-pong triangle. fract only goes up; sin has a 6.28 s period and goes negative.' },
         },
       ],
@@ -754,11 +851,19 @@ float b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);</pre>
         {
           title: 'Which frame is it now?',
           body: `<p>At <code>fps</code> frames per second, the frame number is the time counted in frames, rounded down, wrapped to 16:</p>
-<pre class="code">float frame = mod(floor(uTime * fps), 16.0);</pre>
+<pre class="code">${timeOnly(`// frames per second
+float fps = 8.0;
+// frames passed, rounded down, looped back after 16
+float frame = mod(floor(uTime * fps), 16.0);`)}</pre>
 <ul><li><code>uTime * fps</code>: how many frames have passed (e.g. 2.7 s × 8 = 21.6)</li><li><code>floor</code>: whole frames only → 21</li><li><code>mod(…, 16)</code>: loop back after 16 → frame 5</li></ul>`,
           controls: [{ name: 'fps', label: 'fps', min: 1, max: 24, step: 1, value: 4 }],
           shader: (v) => ({ ...FLIP('uFps'), uniforms: { uFps: v.fps } }),
-          code: (v) => `float frame = mod(floor(uTime * ${f(v.fps)}), 16.0);\n// one loop = 16 / ${v.fps} = ${n(16 / v.fps, 2)} s`,
+          code: (v) => fragT(`// frame number 0 … 15: one loop = 16 / ${v.fps} = ${n(16 / v.fps, 2)} s
+float frame = mod(floor(uTime * ${f(v.fps)}), 16.0);
+// that frame's square on the sheet: column, and row counted from the top
+vec2 cell = vec2(mod(frame, 4.0), 3.0 - floor(frame / 4.0));
+// squeeze uv into that square and read it
+col = texture2D(uTex, (uv + cell) / 4.0).rgb;`, uniform('sampler2D', 'uTex', 'the 4×4 flipbook sheet (a texture set by the app)')),
         },
         {
           title: 'Frame → place on the sheet',
@@ -770,21 +875,43 @@ float b = 0.5 + 0.5 * sin(uTime * 3.0 + ph);</pre>
             { spec: (v) => ({ frag: 'vec2 cell = vec2(mod(uF, 4.0), 3.0 - floor(uF / 4.0));\ncol = texture2D(uTex, (uv + cell) / 4.0).rgb;', textures: { uTex: { name: 'flipbook', wrap: 'clamp' } }, uniforms: { uF: v.fr } }), label: 'the chosen frame' },
             { spec: (v) => ({ frag: 'col = texture2D(uTex, uv).rgb;\nvec2 cell = vec2(mod(uF, 4.0), 3.0 - floor(uF / 4.0));\nvec2 c = floor(uv * 4.0);\nfloat on = 1.0 - step(0.5, length(c - cell));\nvec2 e = abs(fract(uv * 4.0) - 0.5);\ncol = mix(col * 0.35, col, on);\ncol = mix(col, vec3(1.0), on * step(0.44, max(e.x, e.y)));', textures: { uTex: 'flipbook' }, uniforms: { uF: v.fr } }), label: 'where it is on the sheet' },
           ],
-          code: (v) => `float frame = ${f(v.fr)};\nvec2 cell = vec2(mod(frame, 4.0), 3.0 - floor(frame / 4.0));\n//          = vec2(${f(v.fr % 4)}, ${f(3 - Math.floor(v.fr / 4))})\ncol = texture2D(uTex, (uv + cell) / 4.0).rgb;`,
+          code: (v) => `${FRAG_TOP}
+${uniform('sampler2D', 'uTex', 'the 4×4 flipbook sheet (a texture set by the app)')}
+
+${MAIN_START}
+// the frame we want (the slider)
+float frame = ${f(v.fr)};
+// column = mod(frame, 4), row from the top = 3 − floor(frame / 4)
+// here: vec2(${f(v.fr % 4)}, ${f(3 - Math.floor(v.fr / 4))})
+vec2 cell = vec2(mod(frame, 4.0), 3.0 - floor(frame / 4.0));
+// squeeze uv (0..1) into that quarter-size square and read it
+col = texture2D(uTex, (uv + cell) / 4.0).rgb;
+${MAIN_END}`,
         },
         {
           title: 'Loop timing',
           body: `<p>How long does one full loop take? <b>frames / fps</b>. 16 frames at 8 fps = <b>2 seconds</b>.</p>
 <p>You'll also see this form, which gives the same frame:</p>
-<pre class="code">float frame = floor(fract(uTime * fps / 16.0) * 16.0);</pre>
+<pre class="code">${timeOnly(`// frames per second
+float fps = 8.0;
+// how far through the 16-frame loop (0..1), × 16 → which frame
+float frame = floor(fract(uTime * fps / 16.0) * 16.0);`)}</pre>
 <p><code>fract(uTime * fps / 16.0)</code> is "how far through the loop" (0..1), times 16 → which frame.</p>`,
           quiz: { q: 'A 16-frame explosion should last exactly 0.5 s. What fps?', options: ['8', '32', '16'], answer: 1, explain: 'fps = frames / duration = 16 / 0.5 = 32.' },
         },
         {
           title: 'Out-of-sync copies',
           body: `<p>Nine torches with the same flipbook look fake if they flicker in lockstep. Add a random time offset per copy — exactly the phase trick from before:</p>
-<pre class="code">float t = uTime + hash(id) * 10.0;
-float frame = mod(floor(t * 6.0), 16.0);</pre>`,
+<pre class="code">${fragT(`// which torch: a 3×3 grid of copies
+vec2 id = floor(uv * 3.0);
+// this torch's own clock: up to 10 s ahead, random per torch
+float t = uTime + hash(id) * 10.0;
+// frame number from that clock, 6 fps, looping over 16 frames
+float frame = mod(floor(t * 6.0), 16.0);
+// that frame's square on the sheet
+vec2 cell = vec2(mod(frame, 4.0), 3.0 - floor(frame / 4.0));
+// read it, using the position inside this torch's cell
+col = texture2D(uTex, (fract(uv * 3.0) + cell) / 4.0).rgb;`, `${decl('hash')}\n${uniform('sampler2D', 'uTex', 'the 4×4 flipbook sheet (a texture set by the app)')}`)}</pre>`,
           controls: [{ name: 'r', label: 'random offset', min: 0, max: 1, step: 1, value: 1 }],
           shader: (v) => ({ frag: 'vec2 id = floor(uv * 3.0);\nvec2 luv = fract(uv * 3.0);\nfloat t = uTime + hash(id) * 10.0 * uR;\nfloat frame = mod(floor(t * 6.0), 16.0);\nvec2 cell = vec2(mod(frame, 4.0), 3.0 - floor(frame / 4.0));\ncol = texture2D(uTex, (luv + cell) / 4.0).rgb;', textures: { uTex: { name: 'flipbook', wrap: 'clamp' } }, uniforms: { uR: v.r } }),
           after: '<div class="tip">💡 Unreal and Shader Graph both have a <b>Flipbook</b> node that does exactly this maths (and Unity particles have Texture Sheet Animation with a "random start frame" option).</div>',

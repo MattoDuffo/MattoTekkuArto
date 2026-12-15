@@ -1410,6 +1410,64 @@ const DEPTH_ONLY = `float d = length(uv - 0.5) * 2.0 + (vnoise(uv * 5.0) - 0.5) 
 float depth = saturate((d - 0.4) / uRange);
 vec3 water = mix(vec3(0.25, 0.85, 0.8), vec3(0.02, 0.12, 0.38), depth);`;
 
+/** WATER_DEFS with a comment on every line, for snippets. */
+const WATER_SHOWN = `// wave layer A: value noise ×12, scrolling along x
+float layerA(vec2 p) {
+  // sample the noise at a position that moves with time
+  return vnoise(p * 12.0 + vec2(uTime * 0.6, 0.0));
+}
+// wave layer B: finer noise (×17), scrolling down
+float layerB(vec2 p) {
+  // a different scale and direction from layer A
+  return vnoise(p * 17.0 - vec2(0.0, uTime * 0.7));
+}
+// wave height: layer A, plus layer B when two = 1
+float waves(vec2 p, float two) {
+  // add the layers (two = 0 switches B off)
+  return layerA(p) + layerB(p) * two;
+}
+// the wave surface's normal, from its slope
+vec3 waveNormal(vec2 p, float two) {
+  // a tiny step for measuring the slope
+  float e = 0.004;
+  // wave height right here
+  float h = waves(p, two);
+  // how much the height changes one step to the right…
+  float dx = waves(p + vec2(e, 0.0), two) - h;
+  // … and one step up
+  float dy = waves(p + vec2(0.0, e), two) - h;
+  // lean "straight up" (0, 0, 1) away from the uphill side
+  return normalize(vec3(-dx, -dy, e * 25.0));
+}`;
+const depthShown = (r, p = 'uv') => `// fake depth: distance from the island's centre, plus a
+// little noise so the coast isn't a perfect circle
+float d = length(${p} - 0.5) * 2.0 + (vnoise(${p} * 5.0) - 0.5) * 0.3;
+// 0 at the shore (d = 0.4) → 1 once we're "range" further out
+float depth = saturate((d - 0.4) / ${f(r, 2)});
+// shallow turquoise → deep blue
+vec3 water = mix(vec3(0.25, 0.85, 0.8), vec3(0.02, 0.12, 0.38), depth);`;
+const waterOff = (s) => `// two moving noise values (one for x, one for y), each 0..1
+vec2 nse = vec2(vnoise(uv * 8.0 + uTime * 0.6), vnoise(uv * 8.0 - uTime * 0.5 + 4.0));
+// − 0.5 centres them (−0.5..0.5); × strength keeps the offset tiny
+vec2 off = (nse - 0.5) * ${f(s, 3)};`;
+const waterFoam = (w) => `// foam where fine noise is below a threshold that shrinks with
+// depth: solid at the shore, breaking up, none past the width
+float foam = step(vnoise(uv * 40.0 + uTime * 0.4), 1.0 - depth / ${f(w, 2)});`;
+const SAND = '// sand inside the island, water everywhere else\n';
+/** Lesson display of the full water (waterCode stays bare: a game shows it). */
+const waterLesson = (p = {}) => frag(`${waterOff(p.str ?? 0.04)}
+// the distorted coordinates (the shoreline will wobble)
+vec2 wuv = uv + off;
+${depthShown(p.range ?? 0.5, 'wuv')}
+// tilted normal of the two scrolling wave layers
+vec3 wn = waveNormal(uv, 1.0);
+// sparkle: only normals pointing almost straight at the sun
+float spec = pow(saturate(dot(wn, normalize(vec3(0.4, 0.5, 1.0)))), 40.0);
+${waterFoam(p.foam ?? 0.2)}
+// water + sparkles + foam, kept in 0..1
+vec3 c = clamp(water + spec * ${f(p.spec ?? 0.8, 1)} + foam, 0.0, 1.0);
+${SAND}col = d < 0.4 ? vec3(0.9, 0.8, 0.55) : c;`, { fns: ['vnoise', 'saturate'], defs: [WATER_SHOWN] });
+
 const water = {
   id: 'effects.water',
   title: 'Water surface',
@@ -1429,7 +1487,8 @@ const water = {
 <p><b>range</b> = how far from the shore the water becomes fully deep.</p>`,
       controls: [{ name: 'r', label: 'range', min: 0.05, max: 1, step: 0.01, value: 0.5 }],
       shader: (v) => ({ frag: `${DEPTH_ONLY}\ncol = d < 0.4 ? vec3(0.9, 0.8, 0.55) : water;`, uniforms: { uRange: v.r } }),
-      code: (v) => `float depth = saturate((d - 0.4) / ${f(v.r, 2)});\nvec3 water = mix(shallowCol, deepCol, depth);`,
+      code: (v) => frag(`${depthShown(v.r)}
+${SAND}col = d < 0.4 ? vec3(0.9, 0.8, 0.55) : water;`, { fns: ['vnoise', 'saturate'] }),
       after: recipe('Water', WATER_STEPS, 0) + '<div class="tip">Unreal: <b>SceneDepth − PixelDepth</b> (or DepthFade). Unity URP: <b>Scene Depth</b> node (Eye) minus the fragment\'s eye depth. Needs the depth texture enabled.</div>',
     },
     {
@@ -1439,7 +1498,9 @@ const water = {
 <p>Shown on a photo so you can see the bending:</p>`,
       controls: [{ name: 's', label: 'strength', min: 0, max: 0.15, step: 0.005, value: 0.04 }],
       shader: (v) => ({ frag: 'vec2 off = (vec2(vnoise(uv * 8.0 + uTime * 0.6), vnoise(uv * 8.0 - uTime * 0.5 + 4.0)) - 0.5) * uStr;\ncol = texture2D(uTex, uv + off).rgb;', textures: { uTex: 'photo' }, uniforms: { uStr: v.s } }),
-      code: (v) => `vec2 off = (vec2(vnoise(uv * 8.0 + uTime * 0.6),\n                vnoise(uv * 8.0 - uTime * 0.5 + 4.0)) - 0.5) * ${f(v.s, 3)};\ncol = texture2D(uTex, uv + off).rgb;`,
+      code: (v) => frag(`${waterOff(v.s)}
+// read the photo at the nudged position → it wobbles
+col = texture2D(uTex, uv + off).rgb;`, { fns: ['vnoise'], uni: [TEX('uTex', 'the photo (a texture set by the app)')] }),
       after: recipe('Water', WATER_STEPS, 1),
       quiz: { q: 'What happens without the "− 0.5"?', options: ['The whole image shifts up-right, plus wobble', 'Nothing changes', 'The wobble stops'], answer: 0, explain: 'vnoise is 0..1, so the offset would always be positive: every pixel gets pushed the same general direction.' },
     },
@@ -1450,19 +1511,32 @@ const water = {
 <p>One scrolling layer looks like a sliding sticker. <b>Two layers</b> at different scales, scrolling different ways, added and normalised → the bumps interfere and the pattern never repeats exactly. (Same trick as the lava!)</p>`,
       controls: [{ name: 't', label: 'second layer (0 = off, 1 = on)', min: 0, max: 1, step: 1, value: 1 }],
       shader: (v) => ({ defs: WATER_DEFS, frag: 'vec3 wn = waveNormal(uv, uTwo);\nfloat spec = pow(saturate(dot(wn, normalize(vec3(0.4, 0.5, 1.0)))), 40.0);\nfloat diff = saturate(dot(wn, normalize(vec3(0.4, 0.5, 1.0))));\ncol = vec3(0.02, 0.12, 0.38) * (0.6 + 0.6 * diff) + spec;', uniforms: { uTwo: v.t } }),
-      code: (v) => `float layerA(vec2 p) { return vnoise(p * 12.0 + vec2(uTime * 0.6, 0.0)); }\nfloat layerB(vec2 p) { return vnoise(p * 17.0 - vec2(0.0, uTime * 0.7)); }\n// height = ${v.t ? 'layerA + layerB' : 'layerA only'}\nvec3 wn = normal from the slope of the height;\nfloat spec = pow(saturate(dot(wn, L)), 40.0);\ncol = deepCol * (0.6 + 0.6 * diffuse) + spec;`,
+      code: (v) => frag(`// normal of the wave surface (${v.t ? '1.0 = layer A + layer B' : '0.0 = layer A only'})
+vec3 wn = waveNormal(uv, ${f(v.t)});
+// direction towards the sun
+vec3 L = normalize(vec3(0.4, 0.5, 1.0));
+// sparkle: only normals pointing almost straight at the sun
+float spec = pow(saturate(dot(wn, L)), 40.0);
+// soft lighting from the same normals
+float diff = saturate(dot(wn, L));
+// deep blue, lit by the waves, plus the sparkles on top
+col = vec3(0.02, 0.12, 0.38) * (0.6 + 0.6 * diff) + spec;`, { fns: ['vnoise', 'saturate'], defs: [WATER_SHOWN] }),
       after: recipe('Water', WATER_STEPS, 2) + '<p class="small dim">Engine version: <code>vec3 n1 = texture2D(uNrm, uv * 3.0 + t * dirA).rgb * 2.0 - 1.0;</code> and the same with another scale/direction for n2, then <code>normalize(n1 + n2)</code>.</p>',
     },
     {
       title: 'Layer 4: shoreline foam',
       body: `<p>Foam collects where water is <b>shallow</b>. It's the <b>dissolve trick</b> again: compare noise with a threshold — but the threshold <b>depends on depth</b>.</p>
-<pre class="code">threshold = 1.0 - depth / foamWidth
-// at the shore (depth 0):  1.0 → almost all noise passes → solid foam
-// further out:  smaller → only the darkest noise passes → foam breaks up
-// beyond foamWidth: negative → no foam</pre>`,
+<pre class="math">threshold = 1 − depth / foamWidth
+
+at the shore (depth 0):  1 → almost all noise passes → solid foam
+further out:  smaller → only the darkest noise passes → foam breaks up
+beyond foamWidth: negative → no foam</pre>`,
       controls: [{ name: 'w', label: 'foam width', min: 0.01, max: 0.4, step: 0.01, value: 0.2 }],
       shader: (v) => ({ frag: `${DEPTH_ONLY}\nfloat foam = step(vnoise(uv * 40.0 + uTime * 0.4), 1.0 - depth / uFoam);\ncol = d < 0.4 ? vec3(0.9, 0.8, 0.55) : saturate(water + foam);`, uniforms: { uRange: 0.5, uFoam: v.w } }),
-      code: (v) => `float foam = step(vnoise(uv * 40.0 + uTime * 0.4), 1.0 - depth / ${f(v.w, 2)});\ncol = water + foam;`,
+      code: (v) => frag(`${depthShown(0.5)}
+${waterFoam(v.w)}
+// sand inside the island, else water + white foam (kept in 0..1)
+col = d < 0.4 ? vec3(0.9, 0.8, 0.55) : clamp(water + foam, 0.0, 1.0);`, { fns: ['vnoise', 'saturate'] }),
       after: recipe('Water', WATER_STEPS, 3),
     },
     {
@@ -1476,7 +1550,8 @@ const water = {
         { name: 'w', label: 'foam width', min: 0.01, max: 0.4, step: 0.01, value: 0.2 },
       ],
       shader: (v) => waterSpec({ range: v.r, str: v.s, spec: v.p, foam: v.w }),
-      code: (v) => waterCode({ range: v.r, str: v.s, spec: v.p, foam: v.w }),
+      code: (v) => waterLesson({ range: v.r, str: v.s, spec: v.p, foam: v.w }),
+
     },
   ],
   games: [
@@ -1573,13 +1648,25 @@ vec3 b = texture2D(uTex, uv - flow * ph1 * uStr).rgb;
 float w = abs(1.0 - 2.0 * ph0);   // weight of b: 1 when a resets
 col = mix(a, b, w);`;
 const flowSpec = (p = {}) => ({ frag: FLOW_FRAG, textures: { uFlow: 'flowmap', uTex: p.tex || 'noise' }, uniforms: { uSpeed: p.speed ?? 0.4, uStr: p.str ?? 0.25 } });
-const flowCode = (p = {}) => `vec2 flow = texture2D(uFlow, uv).rg * 2.0 - 1.0;
+const FLOWTEX = TEX('uFlow', 'the flowmap: a painted texture whose colour is a direction');
+const FLOWSRC = TEX('uTex', 'the texture we make flow');
+const FLOW_DEC = `// the flowmap's red & green here (0..1); × 2 − 1 → a direction −1..1
+// (0.5 means "no motion" and decodes to 0)
+vec2 flow = texture2D(uFlow, uv).rg * 2.0 - 1.0;`;
+/** Lesson display of the two-phase flow. */
+const flowLesson = (p = {}) => frag(`${FLOW_DEC}
+// phase A: 0 → 1, then jumps back to 0, over and over
 float ph0 = fract(uTime * ${f(p.speed ?? 0.4, 2)});
+// phase B: the same, half a cycle later
 float ph1 = fract(uTime * ${f(p.speed ?? 0.4, 2)} + 0.5);
+// copy A: the texture pushed along the flow by phase A
 vec3 a = texture2D(uTex, uv - flow * ph0 * ${f(p.str ?? 0.25, 2)}).rgb;
+// copy B: the same, pushed by phase B
 vec3 b = texture2D(uTex, uv - flow * ph1 * ${f(p.str ?? 0.25, 2)}).rgb;
+// weight of B: 1 when A resets (ph0 = 0), 0 when B resets (ph0 = 0.5)
 float w = abs(1.0 - 2.0 * ph0);
-col = mix(a, b, w);`;
+// always show mostly the copy that is mid-flow
+col = mix(a, b, w);`, { uni: [FLOWTEX, FLOWSRC] });
 /** Draw the flowmap's arrows (same formula as the built-in texture). */
 function flowArrows(el) {
   const S = 220, c = document.createElement('canvas');
@@ -1613,7 +1700,9 @@ const flowmap = {
         { spec: flowSpec({ tex: 'noise' }), caption: 'the final effect' },
       ],
       visual: (el) => flowArrows(el),
-      code: 'vec2 flow = texture2D(uFlow, uv).rg * 2.0 - 1.0; // -1..1 direction',
+      code: frag(`${FLOW_DEC}
+// show it: back to 0..1 as red & green (like the left image)
+col = vec3(flow * 0.5 + 0.5, 0.0);`, { uni: [FLOWTEX] }),
       after: recipe('Flowmap', FLOW_STEPS, 0) + '<div class="tip">Flowmaps are painted with tools like Flowmap Painter or generated in Houdini. The two-phase technique below was popularised by Valve (Portal 2 / Left 4 Dead 2 water).</div>',
     },
     {
@@ -1622,7 +1711,10 @@ const flowmap = {
 <p>Drag <b>t</b> (think of it as time). At first it looks great… but every pixel moves a different way, so the texture <b>stretches more and more</b> until it's mush. Time keeps growing forever, so this always breaks.</p>`,
       controls: [{ name: 't', label: 't (time)', min: 0, max: 3, step: 0.01, value: 0.3 }],
       shader: (v) => ({ frag: 'vec2 flow = texture2D(uFlow, uv).rg * 2.0 - 1.0;\ncol = texture2D(uTex, uv - flow * uT * 0.25).rgb;', textures: { uFlow: 'flowmap', uTex: 'uvgrid' }, uniforms: { uT: v.t } }),
-      code: (v) => `col = texture2D(uTex, uv - flow * ${f(v.t, 2)} * 0.25).rgb;`,
+      code: (v) => frag(`${FLOW_DEC}
+// read the texture "upstream" at uv − flow × t;
+// t only grows, so the texture stretches more and more
+col = texture2D(uTex, uv - flow * ${f(v.t, 2)} * 0.25).rgb;`, { uni: [FLOWTEX, FLOWSRC] }),
       after: recipe('Flowmap', FLOW_STEPS, 1),
     },
     {
@@ -1632,7 +1724,11 @@ const flowmap = {
       controls: [{ name: 's', label: 'speed', min: 0.1, max: 1.5, step: 0.05, value: 0.5 }],
       shader: (v) => ({ frag: 'vec2 flow = texture2D(uFlow, uv).rg * 2.0 - 1.0;\nfloat ph = fract(uTime * uSpeed);\ncol = texture2D(uTex, uv - flow * ph * 0.25).rgb;', textures: { uFlow: 'flowmap', uTex: 'uvgrid' }, uniforms: { uSpeed: v.s } }),
       graph: { fns: [{ f: (x) => G.fract(x), label: 'phase = fract(t)' }], opts: { xmin: 0, xmax: 3, ymin: -0.1, ymax: 1.1 } },
-      code: (v) => `float ph = fract(uTime * ${f(v.s, 2)});   // 0→1, jump, 0→1…\ncol = texture2D(uTex, uv - flow * ph * 0.25).rgb;`,
+      code: (v) => frag(`${FLOW_DEC}
+// phase: 0 → 1, then jumps back to 0, over and over
+float ph = fract(uTime * ${f(v.s, 2)});
+// push along the flow by at most one short cycle (pops on each jump)
+col = texture2D(uTex, uv - flow * ph * 0.25).rgb;`, { uni: [FLOWTEX, FLOWSRC] }),
       after: recipe('Flowmap', FLOW_STEPS, 2),
     },
     {
@@ -1645,7 +1741,7 @@ const flowmap = {
         { spec: flowSpec({ tex: 'uvgrid' }), caption: 'A/B blended' },
       ],
       graph: { fns: [{ f: (x) => G.fract(x), label: 'ph0', color: '#7c6cff', dash: [4, 3] }, { f: (x) => G.fract(x + 0.5), label: 'ph1', color: '#ff6fa8', dash: [4, 3] }, { f: (x) => Math.abs(1 - 2 * G.fract(x)), label: 'w (weight of B)', color: '#3ddc97' }], opts: { xmin: 0, xmax: 2, ymin: -0.1, ymax: 1.1 } },
-      code: 'float ph0 = fract(uTime * 0.4);\nfloat ph1 = fract(uTime * 0.4 + 0.5);\nfloat w = abs(1.0 - 2.0 * ph0);  // 1 when ph0 resets, 0 when ph1 resets\ncol = mix(a, b, w);',
+      code: flowLesson(),
       after: recipe('Flowmap', FLOW_STEPS, 3),
       quiz: { q: 'At the moment ph0 jumps from 1 back to 0, what is w and which layer do we see?', options: ['w = 1 → we only see B', 'w = 0 → we only see A', 'w = 0.5 → half of each'], answer: 0, explain: 'w = |1 − 2·0| = 1. mix(a, b, 1) = b. A\'s jump is invisible.' },
     },
@@ -1659,7 +1755,8 @@ const flowmap = {
         { name: 't', label: 'texture (noise / uv grid)', min: 0, max: 1, step: 1, value: 0 },
       ],
       shader: (v) => flowSpec({ speed: v.s, str: v.k, tex: v.t ? 'uvgrid' : 'noise' }),
-      code: (v) => flowCode({ speed: v.s, str: v.k }),
+      code: (v) => flowLesson({ speed: v.s, str: v.k }),
+
       after: '<div class="tip">You may notice a faint pulse in contrast at the cross-over (50/50 mix). Real shaders add a little noise to the phase per pixel so the pulse is spread out.</div>',
     },
   ],
@@ -1758,6 +1855,13 @@ pos.x += (sin(uTime * ${f(p.speed ?? 2, 1)} + phase) * ${f(p.amp ?? 0.15, 2)}
         + sin(uTime * 1.3 - pos.x * 2.0) * ${f(p.gust ?? 0, 2)}) * bend;`;
 const WIND_STEPS = ['<b>Sine over time</b> — sway back and forth', '<b>Height mask</b> — roots stay put, tips move most', '<b>Per-object phase</b> — every blade out of sync', '<b>Gust wave</b> — a slow wave travelling across the field'];
 
+const WIND_ID = `// which blade this vertex belongs to (8 blades across: 0..7)
+float id = floor(uv.x * 8.0);`;
+const WIND_H = `// how far up the blade: 0 at the root, 1 at the tip
+float h = uv.y;`;
+const windPhase = (r) => `// a random angle (0..TAU) per blade: the same for all its vertices
+float phase = hash(vec2(id, 7.0)) * TAU * ${f(r, 2)};`;
+
 const wind = {
   id: 'effects.wind',
   title: 'Wind sway (vertex)',
@@ -1779,7 +1883,9 @@ const wind = {
         { name: 's', label: 'speed', min: 0, max: 6, step: 0.1, value: 2 },
       ],
       shader: (v) => windSpec({ amp: v.a, speed: v.s, mask: false, rand: 0 }),
-      code: (v) => `pos.x += sin(uTime * ${f(v.s, 1)}) * ${f(v.a, 2)};   // roots move too!`,
+      code: (v) => vert(`// sway: a sine over time, added to x. It's the same for
+// every vertex, so the roots slide too!
+pos.x += sin(uTime * ${f(v.s, 1)}) * ${f(v.a, 2)};`),
       after: recipe('Wind sway', WIND_STEPS, 0),
     },
     {
@@ -1790,7 +1896,11 @@ const wind = {
       controls: [{ name: 'e', label: 'mask exponent e', min: 0.5, max: 4, step: 0.1, value: 2 }],
       shader: (v) => windSpec({ exp: v.e, rand: 0, amp: 0.2 }),
       graph: { fns: (v) => [{ f: (x) => Math.pow(x, v.e), label: 'bend = pow(h, e)' }], opts: { xmin: 0, xmax: 1, ymin: -0.05, ymax: 1.05 } },
-      code: (v) => `float bend = pow(h, ${f(v.e, 1)});\npos.x += sin(uTime * 2.0) * 0.2 * bend;`,
+      code: (v) => vert(`${WIND_H}
+// bend mask: 0 at the root, 1 at the tip; the power curves the stem
+float bend = pow(h, ${f(v.e, 1)});
+// sway × mask: roots stay put, tips swing the most
+pos.x += sin(uTime * 2.0) * 0.2 * bend;`),
       after: recipe('Wind sway', WIND_STEPS, 1),
     },
     {
@@ -1800,7 +1910,11 @@ const wind = {
 <p>Slide the randomness from 0 (in sync) to 1 (fully random).</p>`,
       controls: [{ name: 'r', label: 'phase randomness', min: 0, max: 1, step: 0.01, value: 1 }],
       shader: (v) => windSpec({ rand: v.r, amp: 0.2 }),
-      code: (v) => `float phase = hash(vec2(id, 7.0)) * TAU * ${f(v.r, 2)};\npos.x += sin(uTime * 2.0 + phase) * 0.2 * pow(h, 2.0);`,
+      code: (v) => vert(`${WIND_ID}
+${WIND_H}
+${windPhase(v.r)}
+// each blade swings with its own time offset, masked by height
+pos.x += sin(uTime * 2.0 + phase) * 0.2 * pow(h, 2.0);`, { fns: ['TAU', 'hash'] }),
       after: recipe('Wind sway', WIND_STEPS, 2) + '<div class="tip">In an engine the "id" is usually the object\'s world position (hashed), a random value baked per instance, or Pivot Painter data in Unreal.</div>',
       quiz: { q: 'Why hash the blade id instead of using hash(pos)?', options: ['Every vertex of one blade must get the SAME phase, or the blade tears apart', 'hash(pos) doesn\'t compile', 'It is faster'], answer: 0, explain: 'Each vertex has a different pos. Different phases on one blade → vertices sway out of sync → the mesh distorts.' },
     },
@@ -1813,7 +1927,15 @@ const wind = {
         { name: 'a', label: 'sway amplitude', min: 0, max: 0.3, step: 0.01, value: 0.06 },
       ],
       shader: (v) => windSpec({ gust: v.g, amp: v.a }),
-      code: (v) => windCode({ gust: v.g, amp: v.a }),
+      code: (v) => vert(`${WIND_ID}
+${WIND_H}
+${windPhase(1)}
+// bend mask: 0 at the root, 1 at the tip
+float bend = pow(h, 2.0);
+// own sway + a slow gust wave across x, both × the mask
+// (− pos.x × 2 shifts the gust per position → it travels towards +x)
+pos.x += (sin(uTime * 2.0 + phase) * ${f(v.a, 2)} + sin(uTime * 1.3 - pos.x * 2.0) * ${f(v.g, 2)}) * bend;`, { fns: ['TAU', 'hash'] }),
+
       after: recipe('Wind sway', WIND_STEPS, 3),
     },
   ],
@@ -1922,6 +2044,23 @@ col = tx * w.x + ty * w.y + tz * w.z;`;
 const LIT = 'col *= 0.45 + 0.6 * max(dot(N, normalize(vec3(0.5, 0.8, 0.4))), 0.0);';
 const TRI_STEPS = ['<b>Project</b> the texture from X, Y and Z using world position', '<b>Weights</b> from the normal: <code>abs(N)</code>, normalised to sum 1', '<b>Sharpen</b> the blend with <code>pow</code>', '<b>Blend</b> the three samples'];
 
+const TRITEX = TEX('uTex', 'the texture to project (set by the app)');
+const triWeights = (k) => `// how much the surface faces X, Y and Z (abs: the sign doesn't matter);
+// the power lets the biggest weight win faster → narrow blend zones
+vec3 w = pow(abs(N), vec3(${f(k, 1)}));
+// divide by the total so the three weights add up to 1
+w /= w.x + w.y + w.z;`;
+/** Lesson display of the full triplanar (triCode stays bare: a game shows it). */
+const triLesson = (p = {}) => frag(`${triWeights(p.sharp ?? 4)}
+// projector along X (from the side): uses z and y
+vec3 tx = texture2D(uTex, P.zy * ${f(p.tile ?? 1, 2)}).rgb;
+// projector along Y (from above): uses x and z
+vec3 ty = texture2D(uTex, P.xz * ${f(p.tile ?? 1, 2)}).rgb;
+// projector along Z (from the front): uses x and y
+vec3 tz = texture2D(uTex, P.xy * ${f(p.tile ?? 1, 2)}).rgb;
+// blend the three samples by their weights
+col = tx * w.x + ty * w.y + tz * w.z;`, { uni: [TRITEX] });
+
 const triplanar = {
   id: 'effects.triplanar',
   title: 'Triplanar mapping',
@@ -1944,7 +2083,9 @@ const triplanar = {
 <p>Faces looking at the projector look perfect. Faces parallel to it get <b>long streaks</b> — the texture is smeared along them.</p>`,
       controls: [{ name: 'a', label: 'axis: X / Y / Z', min: 0, max: 2, step: 1, value: 1 }, { name: 'm', label: 'mesh: sphere / torus / cube', min: 0, max: 2, step: 1, value: 0 }],
       shader: (v) => ({ frag: `vec2 puv = uAxis < 0.5 ? P.zy : (uAxis < 1.5 ? P.xz : P.xy);\ncol = texture2D(uTex, puv).rgb;\n${LIT}`, mesh: MESHES[v.m], camera: CAM, textures: { uTex: 'brick' }, uniforms: { uAxis: v.a } }),
-      code: (v) => `col = texture2D(uTex, P.${['zy', 'xz', 'xy'][v.a]}).rgb;   // projected along ${'XYZ'[v.a]}`,
+      code: (v) => frag(`// two world-position axes as texture coordinates =
+// a projector shining along ${'XYZ'[v.a]}
+col = texture2D(uTex, P.${['zy', 'xz', 'xy'][v.a]}).rgb;`, { uni: [TRITEX] }),
       after: recipe('Triplanar', TRI_STEPS, 0),
     },
     {
@@ -1954,7 +2095,13 @@ const triplanar = {
 <p>Here the weights are shown as colour: <span style="color:#ff5c6c">red = X</span>, <span style="color:#3ddc97">green = Y</span>, <span style="color:#4fc3f7">blue = Z</span>.</p>`,
       controls: [{ name: 'm', label: 'mesh: sphere / torus / cube', min: 0, max: 2, step: 1, value: 0 }],
       shader: (v) => ({ frag: 'vec3 w = abs(N);\nw /= w.x + w.y + w.z;\ncol = w;', mesh: MESHES[v.m], camera: CAM }),
-      code: 'vec3 w = abs(N);\nw /= w.x + w.y + w.z;   // e.g. N = (0.6, 0.8, 0) → w = (0.43, 0.57, 0)\ncol = w;',
+      code: frag(`// how much the surface faces X, Y and Z (abs: the sign doesn't matter)
+vec3 w = abs(N);
+// divide by the total so the weights add up to 1
+// (e.g. N = (0.6, 0.8, 0) → w = (0.43, 0.57, 0))
+w /= w.x + w.y + w.z;
+// show the weights as red (X), green (Y), blue (Z)
+col = w;`),
       after: recipe('Triplanar', TRI_STEPS, 1),
       quiz: { q: 'N = (0, −1, 0) (facing straight down). Which weight is 1?', options: ['w.x', 'w.y', 'w.z'], answer: 1, explain: 'abs(−1) = 1 in y, so w = (0, 1, 0): the Y (top/bottom) projection.' },
     },
@@ -1964,7 +2111,9 @@ const triplanar = {
 <p>Turn the sharpness up and down and watch the diagonal zones.</p>`,
       controls: [{ name: 'k', label: 'sharpness (power)', min: 1, max: 16, step: 0.5, value: 4 }, { name: 'v', label: 'show weights / texture', min: 0, max: 1, step: 1, value: 0 }],
       shader: (v) => (v.v ? triSpec({ sharp: v.k }) : { frag: 'vec3 w = pow(abs(N), vec3(uSharp));\nw /= w.x + w.y + w.z;\ncol = w;', mesh: 'sphere', camera: CAM, uniforms: { uSharp: v.k } }),
-      code: (v) => `vec3 w = pow(abs(N), vec3(${f(v.k, 1)}));\nw /= w.x + w.y + w.z;`,
+      code: (v) => frag(`${triWeights(v.k)}
+// show the weights as red (X), green (Y), blue (Z)
+col = w;`),
       after: recipe('Triplanar', TRI_STEPS, 2),
     },
     {
@@ -1977,7 +2126,8 @@ const triplanar = {
         { name: 't', label: 'tiling', min: 0.5, max: 3, step: 0.1, value: 1 },
       ],
       shader: (v) => triSpec({ mesh: MESHES[v.m], sharp: v.k, tile: v.t }),
-      code: (v) => triCode({ sharp: v.k, tile: v.t }),
+      code: (v) => triLesson({ sharp: v.k, tile: v.t }),
+
       after: recipe('Triplanar', TRI_STEPS, 3) + '<div class="tip">Unity Shader Graph: <b>Triplanar</b> node (has a Blend input = our sharpness). Unreal: <b>WorldAlignedTexture</b> material function.</div>',
     },
   ],
@@ -2098,7 +2248,9 @@ export default {
 <li><b>Bottled liquid</b> (fake, no sim): vertex <code>vRel = worldPos − pivot</code>, <code>vAbove = vRel.y − (fill + wob.x·x + wob.y·z)</code>; fragment <code>if (vAbove &gt; 0) discard</code>; back faces (<code>!gl_FrontFacing</code>, culling off) = flat surface colour with normal <code>(−wob.x, 1, −wob.y)</code>. Script: spring <code>force = −k·tilt − c·tiltVel − kick·acc</code> → WobbleX/Z. Glass = 2nd additive pass, liquid pushed in along normals.</li>
 <li><b>Triplanar</b>: <code>w = pow(abs(N), k); w /= sum</code>; samples at <code>P.zy, P.xz, P.xy</code>.</li>
 </ul>
-<pre class="code">// moving a pattern: uv + offset moves it the OPPOSITE way
-fbm(uv + vec2(0.0, -uTime))   // pattern moves UP</pre>`,
+<pre class="code">${frag(`// moving a pattern: uv + offset moves it the OPPOSITE way,
+// so subtracting time from y makes the pattern move UP
+col = texture2D(uTex, uv + vec2(0.0, -uTime)).rgb;`, { uni: [TEX('uTex', 'any texture (set by the app)')] })}</pre>`,
+
   concepts: [dissolve, hologram, lava, fire, shield, toon, water, flowmap, wind, triplanar, ...LIQUID_CONCEPTS],
 };

@@ -1,5 +1,39 @@
 // Topic — Vertex shaders: spaces, MVP, displacement, normals, vertex data, billboards.
-import { tf, q, distinct, f, n, h, canvas2d, css } from './_kit.js';
+import { tf, q, distinct, f, n, h, canvas2d, css, FRAG_TOP, MAIN_START, MAIN_END, uniform, varying, decl } from './_kit.js';
+
+// ---------------------------------------------------------------- display snippets (never fed to a shader)
+// The app's vertex shader reads the mesh as aPos / aNormal / aUv and copies them into pos / normal / uv,
+// which your code may change. Afterwards it does gl_Position = uProj * uView * uModel * vec4(pos, 1.0).
+const ATTR = {
+  pos: ['// this vertex\'s position, from the mesh (object space)\nattribute vec3 aPos;', '// a copy we can move (the app calls it pos)\nvec3 pos = aPos;'],
+  normal: ['// the direction the surface faces at this vertex, from the mesh\nattribute vec3 aNormal;', '// a copy we can change (the app calls it normal)\nvec3 normal = aNormal;'],
+  uv: ['// this vertex\'s uv, from the mesh\nattribute vec2 aUv;', '// a copy we can change (the app calls it uv)\nvec2 uv = aUv;'],
+};
+const VERT_END = `// (after this, the app places the vertex on screen:
+//  gl_Position = uProj * uView * uModel * vec4(pos, 1.0);)`;
+/** A vertex snippet: the attributes it uses, then globals (uniforms, helpers), then the main() body. */
+const vert = (use, globals, body) => [
+  '// ── at the top of the vertex shader ──\n' + use.map((k) => ATTR[k][0]).join('\n'),
+  ...[].concat(globals).filter(Boolean),
+  '// ── inside main() ──\n' + use.map((k) => ATTR[k][1]).join('\n') + '\n' + body + '\n' + VERT_END,
+].join('\n\n');
+/** A fragment snippet: app inputs, globals, main(). */
+const frag = (globals, body) => [FRAG_TOP, ...[].concat(globals).filter(Boolean), `${MAIN_START}\n${body}\n${MAIN_END}`].join('\n\n');
+const U_TIME = uniform('float', 'uTime', 'seconds since the app started (the app sends it every frame)');
+const U_MODEL = uniform('mat4', 'uModel', 'object → world: this object\'s move / rotate / scale (set by the app)');
+const U_VIEW = uniform('mat4', 'uView', 'world → camera (set by the app from the camera)');
+const U_PROJ = uniform('mat4', 'uProj', 'camera → clip space, adds perspective (set by the app)');
+/** The full "one line every vertex shader has", with everything declared. */
+const MVP_SNIP = `// ── at the top of the vertex shader ──
+${ATTR.pos[0]}
+${U_MODEL}
+${U_VIEW}
+${U_PROJ}
+
+// ── inside main() ──
+${ATTR.pos[1]}
+// object → world → camera → clip; read right to left: model acts first
+gl_Position = uProj * uView * uModel * vec4(pos, 1.0);`;
 
 // ====================================================================== helpers
 // 4×4 column-major matrices (same layout as WebGL / the renderer)
@@ -84,7 +118,7 @@ function spacesVisual(el, v) {
     ['View', `(x ${view[0].toFixed(2)}, ahead ${view[1].toFixed(2)})`, 'relative to the camera'],
     ['Screen', `${px.toFixed(0)} px`, 'where it lands in the image'],
   ];
-  el.append(h('pre.code.wrap', { html: rows.map((r, i) => `<span style="${i === v.s ? 'color:#ffd479;font-weight:bold' : 'color:#6c7289'}">${r[0].padEnd(7)}${r[1]}\n        ${r[2]}</span>`).join('\n') }));
+  el.append(h('pre.math.wrap', { html: rows.map((r, i) => `<span style="${i === v.s ? 'color:#ffd479;font-weight:bold' : 'color:#6c7289'}">${r[0].padEnd(7)}${r[1]}\n        ${r[2]}</span>`).join('\n') }));
 }
 
 // ---- 2D projection side view
@@ -104,7 +138,7 @@ function projVisual(el, v) {
   ctx.fillStyle = '#3ddc97'; ctx.beginPath(); ctx.arc(Z(1), Y(yp), 5, 0, 7); ctx.fill();
   ctx.fillStyle = '#6bdfff'; ctx.beginPath(); ctx.arc(Z(0), Y(0), 6, 0, 7); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.fillText('eye', Z(0) - 8, Y(0) + 20);
-  el.append(c.el, h('pre.code.wrap', { html: `point:     y = ${v.y.toFixed(2)}, distance z = ${v.z.toFixed(2)}\nclip.w   = ${v.z.toFixed(2)}   (the projection copies distance into w)\nscreen y = y / w = ${v.y.toFixed(2)} / ${v.z.toFixed(2)} = <b style="color:#3ddc97">${yp.toFixed(3)}</b>` }));
+  el.append(c.el, h('pre.math.wrap', { html: `point:     y = ${v.y.toFixed(2)}, distance z = ${v.z.toFixed(2)}\nclip.w   = ${v.z.toFixed(2)}   (the projection copies distance into w)\nscreen y = y / w = ${v.y.toFixed(2)} / ${v.z.toFixed(2)} = <b style="color:#3ddc97">${yp.toFixed(3)}</b>` }));
 }
 
 // ---- 2D "order matters" diagram (an F shape)
@@ -121,7 +155,7 @@ function orderVisual(el, v) {
   poly(F, 'rgba(255,255,255,0.12)', '#6c7289');
   poly(F.map((p) => Tr(R(p))), 'rgba(61,220,151,0.35)', '#3ddc97');
   poly(F.map((p) => R(Tr(p))), 'rgba(255,122,178,0.35)', '#ff7ab2');
-  el.append(c.el, h('pre.code.wrap', { html: `<span style="color:#3ddc97">T * R * p</span>  → rotate first (around the origin), then move\n<span style="color:#ff7ab2">R * T * p</span>  → move first, then rotate around the ORIGIN (swings away!)\ngrey = original shape` }));
+  el.append(c.el, h('pre.math.wrap', { html: `<span style="color:#3ddc97">T * R * p</span>  → rotate first (around the origin), then move\n<span style="color:#ff7ab2">R * T * p</span>  → move first, then rotate around the ORIGIN (swings away!)\ngrey = original shape` }));
 }
 
 // ====================================================================== topic
@@ -132,12 +166,16 @@ export default {
   blurb: 'Coordinate spaces, the MVP matrix, and moving vertices for waves, wind and billboards.',
   cheatsheet: `
 <p><b>Spaces</b>: object (as modelled) → <b>×Model</b> → world (the level) → <b>×View</b> → view (camera at origin) → <b>×Projection</b> → clip → <b>÷w</b> → NDC (−1..1) → viewport → screen pixels.</p>
-<pre class="code">gl_Position = uProj * uView * uModel * vec4(pos, 1.0);
-// read right to left: model first, projection last</pre>
+<pre class="code">${MVP_SNIP}</pre>
 <p><b>Displacement</b> (in this app's vertex body):</p>
-<pre class="code">pos.y += amp * sin(pos.x * freq + uTime);  // wave
-pos += normal * amount;                    // inflate
-pos.x += sway * weight;                    // wind, weight 0 at root → 1 at tip</pre>
+<pre class="code">${vert(['pos', 'normal', 'uv'], U_TIME, `// wave: lift each vertex by a sine of its x, moving with time
+pos.y += 0.2 * sin(pos.x * 4.0 + uTime);
+// inflate: push each vertex out along its normal
+pos += normal * 0.1;
+// wind weight: 0 at the root (uv.y = 0) → 1 at the tip
+float weight = uv.y;
+// wind: sway sideways, more towards the tip
+pos.x += 0.3 * weight * sin(uTime * 2.0);`)}</pre>
 <p><b>Normals don't update themselves</b>: after displacing, recompute them (derivative of your formula, neighbour samples, or <code>cross(dFdx(P), dFdy(P))</code> per pixel).</p>
 <p><b>Vertex data</b> (colours, extra uv sets) = cheap per-vertex masks: wind weights, blend masks, AO.</p>
 <p><b>Billboard</b>: build the quad from the camera's right/up vectors: <code>pos = right*c.x + up*c.y</code>.</p>`,
@@ -190,7 +228,14 @@ pos.x += sway * weight;                    // wind, weight 0 at root → 1 at ti
 <p>Tip the sphere over: the stripes (object-attached) tilt, but the snow stays on top.</p>`,
           controls: [{ name: 'r', label: 'tip over', min: -1.5, max: 1.5, step: 0.01, value: 0.7 }],
           shader: (v) => ({ mesh: 'sphere', model: TRS(0, 0, 1, v.r), frag: 'vec3 rock = mix(vec3(0.45, 0.35, 0.3), vec3(0.25, 0.2, 0.18), step(0.5, fract(uv.y * 8.0)));\nfloat snow = smoothstep(0.45, 0.6, N.y); // world-space up\n' + LIT('mix(rock, vec3(0.95), snow)') }),
-          code: 'float snow = smoothstep(0.45, 0.6, N.y); // N is in WORLD space\ncol = mix(rock, white, snow);',
+          code: frag(varying('vec3', 'vNormal', 'the surface normal in WORLD space, from the vertex shader'), `// make it unit length again (the app calls it N)
+vec3 N = normalize(vNormal);
+// rock: brown stripes that follow the object's uv
+vec3 rock = mix(vec3(0.45, 0.35, 0.3), vec3(0.25, 0.2, 0.18), step(0.5, fract(uv.y * 8.0)));
+// N.y = how much the surface faces the sky → snow from 0.45 to 0.6
+float snow = smoothstep(0.45, 0.6, N.y);
+// rock → white by the snow amount
+col = mix(rock, vec3(0.95), snow);`),
         },
         {
           title: 'View, clip and screen',
@@ -264,7 +309,10 @@ pos.x += sway * weight;                    // wind, weight 0 at root → 1 at ti
             { name: 's', label: 'scale', min: 0.4, max: 1.4, step: 0.01, value: 0.8 },
           ],
           shader: (v) => ({ mesh: 'cube', model: TRS(v.x, v.r, v.s), frag: LIT('mix(vec3(1.0, 0.6, 0.3), vec3(0.3, 0.6, 1.0), uv.x)'), camera: { dist: 3.7, yaw: 0.4 } }),
-          code: (v) => `// Model = Translate × Rotate × Scale\n${showMat(TRS(v.x, v.r, v.s))}\nworld = Model * vec4(pos, 1.0);`,
+          math: (v) => `Model = Translate × Rotate × Scale\n${showMat(TRS(v.x, v.r, v.s))}`,
+          mathLabel: '🔢 The model matrix right now',
+          code: vert(['pos'], U_MODEL, `// object space → world space: move, rotate and scale the vertex
+vec4 world = uModel * vec4(pos, 1.0);`),
         },
         {
           title: 'The view matrix',
@@ -273,7 +321,9 @@ pos.x += sway * weight;                    // wind, weight 0 at root → 1 at ti
 <p>Orbit the camera: the cube's model matrix doesn't change at all, only the view matrix does.</p>`,
           controls: [{ name: 'y', label: 'camera orbit', min: -3.14, max: 3.14, step: 0.01, value: 0.6 }],
           shader: (v) => ({ mesh: 'cube', frag: LIT('mix(vec3(1.0, 0.6, 0.3), vec3(0.3, 0.6, 1.0), uv.x)'), camera: { yaw: v.y, dist: 3.4 } }),
-          code: (v) => `model matrix: unchanged (identity)\ncamera yaw = ${v.y.toFixed(2)} rad\nview = inverse(cameraTransform)  // world spins by ${(-v.y).toFixed(2)}`,
+          math: (v) => `model matrix: unchanged (identity)
+camera yaw = ${v.y.toFixed(2)} rad
+view = inverse(camera transform)  → the world spins by ${(-v.y).toFixed(2)} rad`,
         },
         {
           title: 'Projection & the perspective divide',
@@ -296,7 +346,7 @@ pos.x += sway * weight;                    // wind, weight 0 at root → 1 at ti
         },
         {
           title: 'The one line every vertex shader has',
-          body: `<pre class="code">gl_Position = uProj * uView * uModel * vec4(pos, 1.0);</pre>
+          body: `<pre class="code">${MVP_SNIP}</pre>
 <ul>
 <li><code>vec4(pos, <b>1.0</b>)</code>: w = 1 means "a point" so translation applies.</li>
 <li>Normals use <code>vec4(normal, <b>0.0</b>)</code>: w = 0 means "a direction", so moving the object doesn't change where its normals point.</li>
@@ -597,7 +647,7 @@ normal = normalize(vec3(-slope, 1.0, 0.0));</pre>
             ctx.strokeStyle = '#ffd479'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(v.x - 0.25), Y(y - 0.25 * s)); ctx.lineTo(X(v.x + 0.25), Y(y + 0.25 * s)); ctx.stroke();
             ctx.strokeStyle = '#3ddc97'; ctx.fillStyle = '#3ddc97'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X(v.x), Y(y)); ctx.lineTo(X(v.x + nx * 0.4), Y(y + ny * 0.4)); ctx.stroke();
             ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(X(v.x), Y(y), 5, 0, 7); ctx.fill();
-            el.append(c.el, h('pre.code.wrap', { html: `slope  = 0.3 * 5.0 * cos(5.0 * ${v.x.toFixed(2)}) = ${s.toFixed(2)}\nnormal = normalize(vec3(${(-s).toFixed(2)}, 1.0, 0.0)) = (${nx.toFixed(2)}, ${ny.toFixed(2)}, 0.0)` }));
+            el.append(c.el, h('pre.math.wrap', { html: `slope  = 0.3 * 5.0 * cos(5.0 * ${v.x.toFixed(2)}) = ${s.toFixed(2)}\nnormal = normalize(vec3(${(-s).toFixed(2)}, 1.0, 0.0)) = (${nx.toFixed(2)}, ${ny.toFixed(2)}, 0.0)` }));
           },
           after: '<div class="note">Yellow = the tangent (the slope). The normal is perpendicular to it: (−slope, 1) is always perpendicular to (1, slope).</div>',
         },

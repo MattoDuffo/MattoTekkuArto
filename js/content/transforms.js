@@ -185,7 +185,7 @@ col = drawF(p);`),
 <p>Drag the slider to a <b>positive</b> offset. Which way does the F go?</p>`,
           controls: [{ name: 'x', label: 'offset.x', min: -0.5, max: 0.5, step: 0.05, value: 0.25 }],
           shader: (v) => fSpec('vec2 p = uv - uOff;\ncol = drawF(p);', { uOff: [v.x, 0] }),
-          code: (v) => fragF(`// look ${f(v.x, 2)} to the left of where I am
+          code: (v) => fragF(`// read the paper at x − ${f(v.x, 2)} instead of right where I am
 vec2 p = uv - vec2(${f(v.x, 2)}, 0.0);
 // show the paper there (so the F appears shifted the other way)
 col = drawF(p);`),
