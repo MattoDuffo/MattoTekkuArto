@@ -702,14 +702,21 @@ const wobConcept = {
         { name: 'z', label: 'wob.y (slope along z)', min: -0.8, max: 0.8, step: 0.01, value: 0 },
       ],
       shader: (v) => liqSpec({ fill: 0.55, wob: [v.x, v.z], liq: LIQ.blue }),
-      code: (v) => `float surface = uFill + ${f(v.x, 2)} * vRel.x + ${f(v.z, 2)} * vRel.z;
-if (vRel.y > surface) discard;`,
+      code: (v) => `// ── declared at the top of the fragment shader ──
+uniform float uFill; // fill height at the pivot, set by the material
+varying vec3 vRel;   // this pixel's position relative to the bottle's pivot
+
+// ── inside main() ──
+// height of the tilted surface right above/below this pixel:
+// fill + (slope along x) × x + (slope along z) × z
+float surface = uFill + ${f(v.x, 2)} * vRel.x + ${f(v.z, 2)} * vRel.z;
+if (vRel.y > surface) discard; // pixel is above the liquid: don't draw it`,
       after: steps('Wobble', WOB_STEPS, 0),
     },
     {
       title: 'The maths of a slope, from the side',
       body: `<p>Look at the bottle from the side (only x matters here). The surface height at position x is:</p>
-<pre class="code">surface(x) = fill + slope × x</pre>
+<pre class="math">surface(x) = fill + slope × x</pre>
 <ul><li>At the pivot (x = 0): surface = <b>fill</b>. The middle never moves.</li>
 <li>Right side (x = +1): fill + slope</li>
 <li>Left side (x = −1): fill − slope</li></ul>
@@ -722,7 +729,8 @@ if (vRel.y > surface) discard;`,
         fns: (v) => [{ f: (x) => v.fl + v.s * x, label: 'surface(x)' }, { f: (x) => Math.sqrt(Math.max(0, 1 - x * x)) * FH, label: 'bottle', color: '#9aa0b4' }, { f: (x) => -Math.sqrt(Math.max(0, 1 - x * x)) * FH, color: '#9aa0b4' }],
         opts: (v) => ({ xmin: -1.2, xmax: 1.2, ymin: -1.4, ymax: 1.4, points: [{ x: 0, y: v.fl, label: 'pivot' }, { x: 1, y: v.fl + v.s, label: f(v.fl + v.s, 2) }, { x: -1, y: v.fl - v.s, label: f(v.fl - v.s, 2) }] }),
       },
-      code: (v) => `surface(-1) = ${f(v.fl, 2)} - ${f(v.s, 2)} = ${f(v.fl - v.s, 2)}
+      mathLabel: '✏️ Worked numbers · not shader code',
+      math: (v) => `surface(−1) = ${f(v.fl, 2)} − ${f(v.s, 2)} = ${f(v.fl - v.s, 2)}
 surface( 0) = ${f(v.fl, 2)}
 surface(+1) = ${f(v.fl, 2)} + ${f(v.s, 2)} = ${f(v.fl + v.s, 2)}`,
       quiz: { q: 'fill = 0.2, slope = 0.5. What is the surface height at x = −1?', options: ['−0.3', '0.7', '0.2'], answer: 0, explain: '0.2 + 0.5 × (−1) = −0.3: the left side drops.' },

@@ -8,18 +8,22 @@
 //   controls: [{name:'k', label:'k', min:0, max:1, step:0.01, value:0.5}],
 //   shader: spec | (vals) => spec,               // live preview (vals = control values)
 //   shaders: [{spec | fn, label}] side by side
-//   code: 'glsl' | (vals) => 'glsl',             // live code
+//   code: 'glsl' | (vals) => 'glsl',             // live code (real shader code, gets a GLSL badge)
+//   codeLang: 'HLSL',                            // optional badge text when code isn't GLSL
+//   math: 'text' | (vals) => 'text',             // maths / worked numbers / pseudocode: NOT shader code
+//   mathLabel: 'Pseudocode',                     // optional badge text for the math block
 //   graph: { fns: [...] | (vals)=>[...], opts: {...} | (vals)=>{...} },
 //   visual: (el, vals) => void                   // custom DOM/canvas; re-called on control change
 //   after: '<p>html shown under the demo</p>',
 //   quiz: { q:'…', options:['a','b'], answer:0, explain:'…' }
 // }
-import { h, codeBlock, shaderView, slider, topbar, highlight } from '../core/ui.js';
+import { h, codeBlock, mathBlock, shaderView, slider, topbar, highlight } from '../core/ui.js';
 import { graph } from '../core/draw2d.js';
 import * as cur from '../core/curriculum.js';
 import * as store from '../core/store.js';
 
-/** Highlight <pre class="code"> blocks inside authored html */
+/** Highlight <pre class="code"> blocks inside authored html.
+ *  <pre class="math"> blocks (maths, worked numbers, pseudocode) are left as plain text. */
 export function enhance(el) {
   el.querySelectorAll('pre.code').forEach((p) => { p.innerHTML = highlight(p.textContent.replace(/^\n+|\s+$/g, '')); });
   return el;
@@ -79,7 +83,7 @@ export function renderDemo(host, s) {
   for (const ct of s.controls || []) vals[ct.name] = ct.value;
   const views = [];
   const dyn = (x) => (typeof x === 'function' ? x(vals) : x);
-  let view = null, codeHost = null, graphEl = null, visualHost = null;
+  let view = null, codeHost = null, mathHost = null, graphEl = null, visualHost = null;
   if (s.shader) { view = shaderView(dyn(s.shader), { size: s.size || 220, caption: s.caption }); host.append(h('div.view-wrap', view)); }
   if (s.shaders) {
     const pair = h('div.pair');
@@ -88,13 +92,15 @@ export function renderDemo(host, s) {
   }
   if (s.graph) { graphEl = graph(dyn(s.graph.fns), dyn(s.graph.opts) || {}, 320); host.append(graphEl); }
   if (s.visual) { visualHost = h('div'); host.append(visualHost); s.visual(visualHost, vals); }
-  if (s.code) { codeHost = h('div'); codeHost.append(codeBlock(dyn(s.code), 'wrap')); host.append(codeHost); }
+  if (s.math) { mathHost = h('div'); mathHost.append(mathBlock(dyn(s.math), s.mathLabel)); host.append(mathHost); }
+  if (s.code) { codeHost = h('div'); codeHost.append(codeBlock(dyn(s.code), 'wrap', s.codeLang)); host.append(codeHost); }
   for (const ct of s.controls || []) {
     host.append(slider(ct, (v) => {
       vals[ct.name] = v;
       if (view && typeof s.shader === 'function') view.update(s.shader(vals));
       views.forEach(([vw, sh]) => { if (typeof sh.spec === 'function') vw.update(sh.spec(vals)); });
-      if (codeHost && typeof s.code === 'function') { codeHost.innerHTML = ''; codeHost.append(codeBlock(s.code(vals), 'wrap')); }
+      if (mathHost && typeof s.math === 'function') { mathHost.innerHTML = ''; mathHost.append(mathBlock(s.math(vals), s.mathLabel)); }
+      if (codeHost && typeof s.code === 'function') { codeHost.innerHTML = ''; codeHost.append(codeBlock(s.code(vals), 'wrap', s.codeLang)); }
       if (graphEl && (typeof s.graph.fns === 'function' || typeof s.graph.opts === 'function')) graphEl.redraw(dyn(s.graph.fns), dyn(s.graph.opts) || {});
       if (visualHost) { visualHost.innerHTML = ''; s.visual(visualHost, vals); }
     }));

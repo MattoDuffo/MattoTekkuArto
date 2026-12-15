@@ -1,6 +1,7 @@
 import { h, meters, topbar } from '../core/ui.js';
 import * as cur from '../core/curriculum.js';
 import * as store from '../core/store.js';
+import { enhance } from './lesson.js';
 import { ENGINE_INFO } from '../engines/index.js';
 
 export function topicView(root, id) {
@@ -50,5 +51,5 @@ export function conceptView(root, id) {
 export function cheatsheetView(root, id) {
   const t = cur.getTopic(id);
   root.append(topbar('📋 ' + (t ? t.title : ''), 'back'));
-  if (t && t.cheatsheet) root.append(h('div.card.lesson-body', { html: t.cheatsheet }));
+  if (t && t.cheatsheet) root.append(enhance(h('div.card.lesson-body', { html: t.cheatsheet })));
 }
