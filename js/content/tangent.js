@@ -207,9 +207,15 @@ vec3 Tfix = normalize(T - N * dot(N, T));`, 'V nm')}</pre>
         {
           title: 'Reading numbers in another frame = dot products',
           body: `<p>How far does <b>a</b> go along x′? Project it: <code>dot(a, x′)</code>. Same for y′. The dashed lines show the two projections.</p>
-<pre class="code">// world → frame
+<pre class="code">// the arrow to convert (the yellow arrow a)
+vec2 a = vec2(1.2, 0.8);
+// the frame's x′ axis: unit length, here turned 45°
+vec2 X = vec2(0.71, 0.71);
+// the frame's y′ axis: unit length, at 90° to x′
+vec2 Y = vec2(-0.71, 0.71);
+// world → frame: how far a goes along each axis
 vec2 local = vec2(dot(a, X), dot(a, Y));
-// frame → world
+// frame → world: walk local.x along X, then local.y along Y
 vec2 world = X * local.x + Y * local.y;</pre>`,
           controls: [{ name: 'th', label: 'frame rotation (°)', min: 0, max: 360, step: 5, value: 45 }],
           visual: (el, vv) => frameVisual([1.2, 0.8], vv.th, { proj: true })(el),

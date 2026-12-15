@@ -305,7 +305,7 @@ if (length(g - 0.5) < 0.3) col = vec3(1.0, 0.72, 0.3);`),
         {
           title: 'floor: which tile am I in?',
           body: `<p><code>fract</code> told us <i>where inside</i> a tile we are. Its partner <code>floor</code> tells us <b>which tile</b>:</p>
-<pre class="math">floor(2.6) = 2.0     (round DOWN to a whole number)</pre>
+<pre class="math">floor(2.6) = 2.0   (rounds DOWN)</pre>
 <p><code>floor(uv.x * N)</code> gives 0 for the first tile, 1 for the next, … up to N − 1. Divide by N − 1 to see it as brightness: a staircase.</p>`,
           controls: [{ name: 'n', label: 'N', min: 2, max: 8, step: 1, value: 4 }],
           graph: { fns: (v) => [{ f: (x) => Math.min(Math.floor(x * v.n), v.n - 1), label: 'floor(uv.x * N)' }], opts: (v) => ({ xmin: 0, xmax: 1, ymin: -0.3, ymax: v.n }) },

@@ -20,6 +20,7 @@ const vert = (use, globals, body) => [
 /** A fragment snippet: app inputs, globals, main(). */
 const frag = (globals, body) => [FRAG_TOP, ...[].concat(globals).filter(Boolean), `${MAIN_START}\n${body}\n${MAIN_END}`].join('\n\n');
 const U_TIME = uniform('float', 'uTime', 'seconds since the app started (the app sends it every frame)');
+const U_CAMPOS = uniform('vec3', 'uCamPos', 'the camera\'s position in the world (set by the app)');
 const U_MODEL = uniform('mat4', 'uModel', 'object → world: this object\'s move / rotate / scale (set by the app)');
 const U_VIEW = uniform('mat4', 'uView', 'world → camera (set by the app from the camera)');
 const U_PROJ = uniform('mat4', 'uProj', 'camera → clip space, adds perspective (set by the app)');
@@ -930,7 +931,17 @@ pos = mix(card, right * c.x + up * c.y, uOn);`,
             frag: 'vec2 p = uv - 0.5;\nif (length(p) > 0.48) discard;\ncol = vec3(1.0, 0.82, 0.25);\nif (length(p - vec2(-0.15, 0.1)) < 0.06 || length(p - vec2(0.15, 0.1)) < 0.06) col = vec3(0.1);\nif (abs(length(p - vec2(0.0, 0.02)) - 0.24) < 0.03 && p.y < -0.05) col = vec3(0.1);',
             uniforms: { uOn: v.b }, camera: { yaw: v.y, pitch: 0.25, dist: 3.4 },
           }),
-          code: (v) => `vec3 right = normalize(cross(vec3(0,1,0), toCam));\nvec3 up    = cross(toCam, right);\npos = ${v.b ? 'right * c.x + up * c.y;   // billboard ON' : 'vec3(c.x, c.y, 0.0);      // billboard OFF'}`,
+          code: (v) => vert(['pos', 'uv'], v.b ? U_CAMPOS : null, `// this vertex's corner on the card: −0.8..0.8 in x and y
+vec2 c = (uv - 0.5) * 1.6;
+${v.b ? `// direction from the object (at the origin) to the camera
+vec3 toCam = normalize(uCamPos);
+// the camera's "right": at 90° to world up and to toCam
+vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
+// the camera's "up": at 90° to toCam and right
+vec3 up = cross(toCam, right);
+// billboard ON: build the corner from right and up → the card faces you
+pos = right * c.x + up * c.y;` : `// billboard OFF: a plain card in the x-y plane, always facing +z
+pos = vec3(c.x, c.y, 0.0);`}`),
         },
         {
           title: 'Spherical vs cylindrical',
@@ -938,20 +949,34 @@ pos = mix(card, right * c.x + up * c.y, uOn);`,
 <li><b>Spherical</b> billboard: faces the camera completely, even when you look from above. Good for particles, glows, smoke puffs.</li>
 <li><b>Cylindrical</b> (axis-aligned): only turns around the <b>vertical</b> axis, so it stays upright. Good for trees and grass seen from a distance (a tree tilting back when you look down looks wrong).</li>
 </ul>
-<pre class="code">// cylindrical: keep "up" as world up
-vec3 up = vec3(0.0, 1.0, 0.0);
-vec3 right = normalize(cross(up, toCam));</pre>
+<pre class="code">${U_CAMPOS}
+
+// the position of corner c of a cylindrical billboard (stays upright)
+vec3 cylBillboard(vec2 c) {
+  // direction from the object (at the origin) to the camera
+  vec3 toCam = normalize(uCamPos);
+  // cylindrical: keep "up" as the world's up
+  vec3 up = vec3(0.0, 1.0, 0.0);
+  // right: at 90° to up and to the camera direction
+  vec3 right = normalize(cross(up, toCam));
+  // build the corner from right and up
+  return right * c.x + up * c.y;
+}</pre>
 <div class="tip">Unity's particle system calls these <i>Billboard</i> and <i>Vertical Billboard</i>. Impostors go further: they swap between pre-rendered views of a mesh depending on the angle.</div>`,
           quiz: { q: 'Distant trees should stay upright when the camera looks down at them. Which billboard?', options: ['Cylindrical (rotate around Y only)', 'Spherical', 'No billboard'], answer: 0, explain: 'Cylindrical keeps the trunk vertical.' },
         },
         {
           title: 'Twist',
           body: `<p>Rotate each vertex around the Y axis by an angle that <b>grows with height</b>: the bottom stays still, the top turns most. That's a twist.</p>
-<pre class="code">pos.xz = rot(pos.y * amount) * pos.xz;</pre>
+<pre class="code">${vert(['pos'], [uniform('float', 'uTwist', 'how much to twist (a material setting)'), decl('rot')], `// turn the vertex around the Y axis (its x and z) by an angle
+// that grows with its height y
+pos.xz = rot(pos.y * uTwist) * pos.xz;`)}</pre>
 <p>The stripes are painted with uv, so they show how the surface turned.</p>`,
           controls: [{ name: 't', label: 'twist amount', min: -3, max: 3, step: 0.05, value: 1.2 }],
           shader: (v) => ({ mesh: 'sphere', vert: 'pos.xz = rot(pos.y * uT) * pos.xz;', frag: FLAT('mix(vec3(0.95, 0.4, 0.4), vec3(0.95), step(0.5, fract(uv.x * 8.0)))'), uniforms: { uT: v.t }, camera: { pitch: 0.3 } }),
-          code: (v) => `pos.xz = rot(pos.y * ${f(v.t, 2)}) * pos.xz;  // y = −1 turns ${(-v.t).toFixed(2)} rad, y = 1 turns ${v.t.toFixed(2)} rad`,
+          code: (v) => vert(['pos'], decl('rot'), `// turn around the Y axis by an angle that grows with height:
+// y = −1 turns ${(-v.t).toFixed(2)} rad, y = 1 turns ${v.t.toFixed(2)} rad
+pos.xz = rot(pos.y * ${f(v.t, 2)}) * pos.xz;`),
         },
         {
           title: 'Morph & squash',
@@ -962,7 +987,13 @@ vec3 right = normalize(cross(up, toCam));</pre>
             { name: 's', label: 'stretch', min: 0.6, max: 1.6, step: 0.01, value: 1 },
           ],
           shader: (v) => ({ mesh: 'sphere', vert: 'vec3 cube = pos / max(abs(pos.x), max(abs(pos.y), abs(pos.z))) * 0.8;\npos = mix(pos, cube, uM);\npos *= vec3(1.0 / sqrt(uS), uS, 1.0 / sqrt(uS));', frag: FLAT('vec3(0.4, 0.75, 1.0)'), uniforms: { uM: v.m, uS: v.s } }),
-          code: (v) => `vec3 cube = pos / max(abs(pos.x), max(abs(pos.y), abs(pos.z))) * 0.8;\npos = mix(pos, cube, ${f(v.m, 2)});\npos *= vec3(1.0 / sqrt(${f(v.s, 2)}), ${f(v.s, 2)}, 1.0 / sqrt(${f(v.s, 2)}));`,
+          code: (v) => vert(['pos'], null, `// push the vertex onto a cube: divide by its largest |x|, |y| or |z|
+// (that coordinate becomes ±1), then shrink to 0.8
+vec3 cube = pos / max(abs(pos.x), max(abs(pos.y), abs(pos.z))) * 0.8;
+// morph: ${Math.round(v.m * 100)}% of the way from sphere to cube
+pos = mix(pos, cube, ${f(v.m, 2)});
+// squash & stretch: y × s, x and z × 1/√s (keeps the volume about the same)
+pos *= vec3(1.0 / sqrt(${f(v.s, 2)}), ${f(v.s, 2)}, 1.0 / sqrt(${f(v.s, 2)}));`),
           after: '<div class="tip">Taken to the extreme: <b>vertex animation textures</b> (VAT) store a whole simulation (cloth, destruction) as positions in a texture that the vertex shader reads every frame.</div>',
         },
       ],
