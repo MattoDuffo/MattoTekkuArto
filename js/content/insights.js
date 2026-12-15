@@ -91,11 +91,11 @@ export default {
   blurb: 'Capture a trace, read the timeline, and find out exactly why a frame is slow or hitches.',
   cheatsheet: `
 <p><b>Capture</b> (packaged Development/Test build if you can — editor numbers are inflated):</p>
-<pre class="code" data-lang="Command line · launch options">// record the default channels + memory + loading, with named events
+<pre class="code" data-lang="Command line · launch options · // lines are notes, don't type them">// record the default channels + memory + loading, with named events
 MyGame.exe -trace=default,memory,loadtime -statnamedevents
 // stream the trace from a device (phone, console) to your PC
 MyGame.exe -trace=default -tracehost=&lt;your PC's IP&gt;</pre>
-<pre class="code" data-lang="Unreal console commands">// start streaming to Insights on this PC
+<pre class="code" data-lang="Unreal console · // lines are notes, don't type them">// start streaming to Insights on this PC
 Trace.Send localhost
 // or record into a .utrace file instead
 Trace.File
@@ -146,14 +146,14 @@ TRACE_COUNTER_SET(Enemies, Num);</pre>
         {
           title: 'Recording a build: the honest numbers',
           body: `<p>For real numbers, profile a <b>packaged Development or Test build</b> (Shipping strips tracing by default). Launch it with command-line switches:</p>
-<pre class="code" data-lang="Command line · launch options">// record the default channels + memory, with named events
+<pre class="code" data-lang="Command line · launch options · // lines are notes, don't type them">// record the default channels + memory, with named events
 MyGame.exe -trace=default,memory -statnamedevents
 // stream to your PC at this IP address (consoles, phones)
 MyGame.exe -trace=default -tracehost=192.168.1.20
 // save the trace to a file of your choice
 MyGame.exe -trace=default -tracefile=C:/Traces/boss.utrace</pre>
 <p>Or from the in-game console:</p>
-<pre class="code" data-lang="Unreal console commands">// start streaming to Insights on this PC
+<pre class="code" data-lang="Unreal console · // lines are notes, don't type them">// start streaming to Insights on this PC
 Trace.Send localhost
 // drop a marker you can find later
 Trace.Bookmark BossFight
@@ -613,7 +613,7 @@ Trace.Stop</pre>`,
           body: `<p>Drop markers at gameplay moments so you can jump straight to them:</p>
 <pre class="code" data-lang="C++ · Unreal">// from code: a marker whose name includes the boss phase number
 TRACE_BOOKMARK(TEXT("Boss phase %d"), Phase);</pre>
-<pre class="code" data-lang="Unreal console commands">// from the console: a marker named DoorOpened
+<pre class="code" data-lang="Unreal console · // lines are notes, don't type them">// from the console: a marker named DoorOpened
 Trace.Bookmark DoorOpened</pre>
 <p>"The hitch happens right after the <i>DoorOpened</i> bookmark" turns an hour of scrolling into one click. Trace screenshots help testers show what was on screen.</p>`,
         },
