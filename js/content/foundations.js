@@ -1,5 +1,5 @@
 // Topic 1 — Foundations: what a shader actually is.
-import { tf, q, distinct, BW, GRAY3, f } from './_kit.js';
+import { tf, q, distinct, BW, GRAY3, f, FRAG_TOP, MAIN_START, MAIN_END, uniform } from './_kit.js';
 
 // ---------------------------------------------------------------- shared pools
 // Simple programs used for "code ↔ image" games. `lvl` = minimum level.
@@ -66,12 +66,18 @@ export default {
 </ul>
 <p>Every pixel runs the <b>same code</b>, only its <b>inputs</b> differ (its position <code>uv</code>, …). Pixels can't see each other's results and don't remember the last frame.</p>
 <p><b>Uniform</b>: same value for all pixels (time, colour picked in the material). <b>Varying</b>: differs per pixel (uv, normal). <b>Texture</b>: an image you can sample anywhere.</p>
-<pre class="code">precision highp float;
-uniform float uTime;   // same for every pixel
-varying vec2 vUv;      // different for every pixel
+<pre class="code">// how precise decimal numbers are (required in WebGL)
+precision highp float;
+// uniform: seconds since start, the same for every pixel
+uniform float uTime;
+// varying: this pixel's position, different for every pixel
+varying vec2 vUv;
+// main() runs once for every pixel
 void main() {
+  // grey level = how far right the pixel is (0..1)
   vec3 col = vec3(vUv.x);
-  gl_FragColor = vec4(col, 1.0); // RGBA output
+  // output red, green, blue + alpha (1 = opaque)
+  gl_FragColor = vec4(col, 1.0);
 }</pre>
 <p>In this app you only write the <b>body</b>: set <code>col</code> using <code>uv</code>.</p>`,
   concepts: [
@@ -100,7 +106,12 @@ void main() {
 <p>They work in order: first the <b>vertex shader</b> moves each corner (vertex) of the triangles to its place on screen. Then the GPU fills each triangle with pixels, and the <b>fragment shader</b> decides the colour of every one of those pixels.</p>
 <p>Below: a shader that says "be orange". Every pixel runs it, so the whole square is orange.</p>`,
           shader: { frag: 'col = vec3(1.0, 0.5, 0.1);' },
-          code: 'col = vec3(1.0, 0.5, 0.1); // red, green, blue',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// every pixel picks the same colour: (red, green, blue) = orange
+col = vec3(1.0, 0.5, 0.1);
+${MAIN_END}`,
         },
         {
           title: 'Same recipe, different seat',
@@ -109,7 +120,13 @@ void main() {
 <p>Drag the slider to blend between "same colour everywhere" and "use the position".</p>`,
           controls: [{ name: 'k', label: 'how much position is used', min: 0, max: 1, step: 0.01, value: 1 }],
           shader: (v) => ({ frag: 'col = vec3(mix(0.5, uv.x, uK));', uniforms: { uK: v.k } }),
-          code: (v) => `col = vec3(mix(0.5, uv.x, ${f(v.k, 2)}));\n// at 0: every pixel = 0.5 (flat grey)\n// at 1: every pixel = its own uv.x (gradient)`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// blend from 0.5 (the same grey for everyone) towards uv.x (this pixel's own position)
+// at 0: every pixel = 0.5 (flat grey); at 1: every pixel = its own uv.x (gradient)
+col = vec3(mix(0.5, uv.x, ${f(v.k, 2)}));
+${MAIN_END}`,
           quiz: { q: 'Why does the gradient appear even though every pixel runs the same code?', options: ['Each pixel has a different uv (position) input', 'The GPU randomly changes the code per pixel', 'The CPU paints the gradient afterwards'], answer: 0, explain: 'Same code + different input = different output. That idea is the heart of shaders.' },
         },
       ],
@@ -180,7 +197,12 @@ void main() {
             { name: 'b', label: 'blue', min: 0, max: 1, step: 0.01, value: 1 },
           ],
           shader: (v) => ({ frag: 'col = uC;', uniforms: { uC: [v.r, v.g, v.b] } }),
-          code: (v) => `col = vec3(${f(v.r, 2)}, ${f(v.g, 2)}, ${f(v.b, 2)});`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// this pixel's colour: red, green, blue, each 0..1
+col = vec3(${f(v.r, 2)}, ${f(v.g, 2)}, ${f(v.b, 2)});
+${MAIN_END}`,
         },
         {
           title: 'Using the position',
@@ -189,7 +211,13 @@ void main() {
 <li><code>uv.y</code>: 0.0 at the <b>bottom</b> → 1.0 at the <b>top</b></li></ul>
 <p>If we use <code>uv.x</code> as the brightness, pixels on the left get 0 (black) and pixels on the right get 1 (white).</p>`,
           shader: { frag: 'col = vec3(uv.x);' },
-          code: 'col = vec3(uv.x); // vec3(x) means (x, x, x) → grey level x',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// brightness = how far right the pixel is: black on the left, white on the right
+// (vec3(x) means (x, x, x): equal red, green, blue = a grey)
+col = vec3(uv.x);
+${MAIN_END}`,
           after: '<div class="tip">💡 <code>vec3(0.3)</code> is shorthand for <code>vec3(0.3, 0.3, 0.3)</code>: equal red, green and blue = a grey.</div>',
         },
         {
@@ -198,7 +226,13 @@ void main() {
 <p>Drag the threshold. Every pixel re-runs the same test with its own <code>uv.x</code>.</p>`,
           controls: [{ name: 't', label: 'threshold', min: 0, max: 1, step: 0.01, value: 0.5 }],
           shader: (v) => ({ frag: 'if (uv.x > uT) col = vec3(1.0);', uniforms: { uT: v.t } }),
-          code: (v) => `if (uv.x > ${f(v.t, 2)}) col = vec3(1.0);\n// pixels that fail the test keep col = vec3(0.0) (black)`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// right of the threshold → white;
+// pixels that fail the test keep col = vec3(0.0) (black)
+if (uv.x > ${f(v.t, 2)}) col = vec3(1.0);
+${MAIN_END}`,
           quiz: { q: 'A pixel at uv = (0.3, 0.9). Threshold is 0.5. What colour is it?', options: ['Black — 0.3 is not > 0.5', 'White — 0.9 is > 0.5', 'Grey'], answer: 0, explain: 'The test only looks at uv.x (0.3). uv.y doesn\'t matter here.' },
         },
         {
@@ -280,14 +314,33 @@ void main() {
 </ul>
 <p>Want a blur? You don't read neighbour <i>pixels' outputs</i>; you read the <i>texture</i> a few times at nearby positions.</p>`,
           shader: { frag: 'vec3 a = texture2D(uTex, uv).rgb;\nvec3 b = texture2D(uTex, uv + vec2(0.03, 0.0)).rgb;\ncol = mix(a, b, step(0.5, uv.y));', textures: { uTex: 'photo' } },
-          code: '// top half: read the texture slightly to the right\nvec3 a = texture2D(uTex, uv).rgb;\nvec3 b = texture2D(uTex, uv + vec2(0.03, 0.0)).rgb;\ncol = mix(a, b, step(0.5, uv.y));',
+          code: `${FRAG_TOP}
+${uniform('sampler2D', 'uTex', 'the photo (a texture set by the app)')}
+
+${MAIN_START}
+// the photo's colour right at this pixel's position
+vec3 a = texture2D(uTex, uv).rgb;
+// the photo's colour a little to the right (0.03 = 3% of the width)
+vec3 b = texture2D(uTex, uv + vec2(0.03, 0.0)).rgb;
+// bottom half (step = 0) shows a, top half (step = 1) shows the shifted b
+col = mix(a, b, step(0.5, uv.y));
+${MAIN_END}`,
         },
         {
           title: 'No memory of the last frame',
           body: `<p>A shader doesn't remember anything. Each frame starts fresh.</p>
 <p>So how do things animate? The CPU passes the current <b>time</b> as a uniform (<code>uTime</code>). The colour is computed <i>from</i> time — not from the previous frame.</p>`,
           shader: { frag: 'col = vec3(0.5 + 0.5 * sin(uTime * 2.0 + uv.x * 6.0), 0.3, 0.6);' },
-          code: 'col = vec3(0.5 + 0.5 * sin(uTime * 2.0 + uv.x * 6.0), 0.3, 0.6);',
+          code: `${FRAG_TOP}
+${uniform('float', 'uTime', 'seconds since start (the app sends it every frame)')}
+
+${MAIN_START}
+// sin() swings between −1 and 1 as time passes; × 0.5 + 0.5 moves that to 0..1.
+// Adding uv.x × 6 shifts the wave along x, so it slides sideways.
+float wave = 0.5 + 0.5 * sin(uTime * 2.0 + uv.x * 6.0);
+// the wave drives red; green and blue stay fixed
+col = vec3(wave, 0.3, 0.6);
+${MAIN_END}`,
           after: '<div class="tip">Effects that DO need memory (trails, fluid sims) render into a texture and read it back next frame — a technique called <b>feedback</b> or <b>ping-pong buffers</b>.</div>',
         },
         {
@@ -355,7 +408,15 @@ void main() {
             { name: 'b', label: 'uTint.b', min: 0, max: 1, step: 0.01, value: 0.2 },
           ],
           shader: (v) => ({ frag: 'col = uTint * uv.y;', uniforms: { uTint: [v.r, v.g, v.b] } }),
-          code: (v) => `uniform vec3 uTint; // = (${f(v.r, 2)}, ${f(v.g, 2)}, ${f(v.b, 2)}) for ALL pixels\n\ncol = uTint * uv.y; // uv.y differs per pixel`,
+          code: (v) => `${FRAG_TOP}
+// tint colour set by the CPU (the sliders):
+// (${f(v.r, 2)}, ${f(v.g, 2)}, ${f(v.b, 2)}) for ALL pixels
+uniform vec3 uTint;
+
+${MAIN_START}
+// same tint everywhere, darkened towards the bottom (uv.y differs per pixel)
+col = uTint * uv.y;
+${MAIN_END}`,
         },
         {
           title: 'Varying: different for each pixel',
@@ -363,7 +424,13 @@ void main() {
 <p>Where does it come from? The <b>vertices</b> of the shape carry values (like uv at each corner), and the GPU <b>smoothly blends</b> them across the surface for each pixel. (We'll dig into that blending in the Pipeline topic.)</p>
 <div class="analogy">🎟️ Like each cook's personal order ticket — everyone's is different.</div>`,
           shader: { frag: 'col = vec3(uv, 0.0);' },
-          code: 'varying vec2 vUv; // blended from the corners\n// corners: (0,0) black, (1,0) red, (0,1) green, (1,1) yellow\ncol = vec3(uv, 0.0);',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// red = uv.x, green = uv.y, blue = 0
+// corners: (0,0) black, (1,0) red, (0,1) green, (1,1) yellow
+col = vec3(uv, 0.0);
+${MAIN_END}`,
         },
         {
           title: 'Texture: a picture to look things up in',
@@ -371,7 +438,14 @@ void main() {
 <p>Unity calls this "Sample Texture 2D", Unreal calls it "Texture Sample". In GLSL it's <code>texture2D(tex, coords)</code>.</p>`,
           controls: [{ name: 's', label: 'zoom (uv × s)', min: 0.5, max: 4, step: 0.1, value: 1 }],
           shader: (v) => ({ frag: 'col = texture2D(uTex, uv * uS).rgb;', textures: { uTex: 'letterF' }, uniforms: { uS: v.s } }),
-          code: (v) => `col = texture2D(uTex, uv * ${f(v.s, 1)}).rgb;`,
+          code: (v) => `${FRAG_TOP}
+${uniform('sampler2D', 'uTex', 'the "F" picture (a texture set by the app)')}
+
+${MAIN_START}
+// look up the picture at this pixel's position;
+// × ${f(v.s, 1)} zooms out (bigger numbers fit more copies in)
+col = texture2D(uTex, uv * ${f(v.s, 1)}).rgb;
+${MAIN_END}`,
           quiz: { q: 'The light direction of the sun, the same for the whole object, is best passed as a…', options: ['Uniform', 'Varying', 'Texture'], answer: 0, explain: 'Same value for every pixel of the draw → uniform.' },
         },
       ],
@@ -434,26 +508,44 @@ void main() {
         {
           title: 'A complete fragment shader',
           body: `<p>Here's a full, real GLSL fragment shader. Don't panic — it's mostly boilerplate.</p>
-<pre class="code">precision highp float;     // 1. how precise floats are
-uniform float uTime;       // 2. inputs shared by all pixels
-varying vec2 vUv;          // 3. per-pixel input from the vertex shader
+<pre class="code">// 1. how precise decimal numbers are
+precision highp float;
+// 2. an input shared by all pixels: seconds since start
+uniform float uTime;
+// 3. a per-pixel input from the vertex shader: the position
+varying vec2 vUv;
 
-void main() {              // 4. runs once per pixel
-  vec3 col = vec3(vUv.x);  // 5. your actual logic
-  gl_FragColor = vec4(col, 1.0); // 6. output RGBA
+// 4. the entry point: runs once per pixel
+void main() {
+  // 5. your actual logic: grey level = position along x
+  vec3 col = vec3(vUv.x);
+  // 6. output red, green, blue, alpha
+  gl_FragColor = vec4(col, 1.0);
 }</pre>
 <ol><li><b>precision</b>: required header in WebGL.</li><li><b>uniforms</b>: values from the CPU.</li><li><b>varyings</b>: values from the vertex shader.</li><li><b>main()</b>: the entry point.</li><li>Your <b>logic</b>.</li><li><b>gl_FragColor</b>: the output — red, green, blue, alpha.</li></ol>`,
         },
         {
           title: 'What you write in this app',
           body: `<p>To keep things focused, this app writes the boilerplate for you. You only write the <b>body</b> (part 5):</p>
-<pre class="code">// already available to you:
-vec2 uv;      // 0..1 position
-vec3 col;     // output colour (starts black)
-float alpha;  // output alpha (starts 1.0)
-float uTime;  // seconds
-// after your code the app does:
-// gl_FragColor = vec4(col, alpha);</pre>
+<pre class="code">// ── what the app writes around your code ──
+// how precise decimal numbers are
+precision highp float;
+// seconds since start
+uniform float uTime;
+// this pixel's position, from the vertex shader
+varying vec2 vUv;
+// runs once per pixel
+void main() {
+  // the 0..1 position, under a short name
+  vec2 uv = vUv;
+  // output colour (starts black)
+  vec3 col = vec3(0.0);
+  // output alpha (starts 1.0 = opaque)
+  float alpha = 1.0;
+  // ── your code goes here ──
+  // after your code: send colour + alpha to the screen
+  gl_FragColor = vec4(col, alpha);
+}</pre>
 <div class="tip">Unity HLSL looks very similar: <code>float4 frag(v2f i) : SV_Target { return float4(col, 1); }</code>. Unreal's material graph hides even more — the "Base Color" pin is basically <code>col</code>.</div>`,
         },
         {
