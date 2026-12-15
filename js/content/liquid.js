@@ -12,7 +12,7 @@
 //   ⑥ Polish         — glass shell, colour, foam, bubbles, boba, jiggle (vertex + fragment)
 //
 // Demo mesh: the built-in sphere, stretched in the vertex shader into a flask.
-import { tf, q, distinct, f, n, h, canvas2d } from './_kit.js';
+import { tf, q, distinct, f, n, h, canvas2d, MAIN_END, uniform, varying, decl } from './_kit.js';
 import { mat4, renderer } from '../core/renderer.js';
 import { slider, shaderView } from '../core/ui.js';
 
@@ -38,6 +38,38 @@ const steps = (title, list, active = -1) => `<div class="note"><b>🧪 ${title}<
   .join('')}</ol></div>`;
 /** Two-column "where does this run?" badge */
 const stage = (s) => ({ v: '<span style="color:#6bdfff;font-weight:700">📐 VERTEX</span>', f: '<span style="color:#ff7ab2;font-weight:700">🎨 FRAGMENT</span>', c: '<span style="color:#ffd479;font-weight:700">🧠 SCRIPT (CPU)</span>' }[s]);
+
+// ---- display-only snippet pieces ----------------------------------------------
+// The snippets shown to the learner must stand on their own (README "Code snippets"):
+// every uniform / varying / attribute they read is declared, with a comment.
+// These strings are only DISPLAYED, never compiled (the real shaders are liqVert/liqFrag).
+const FTOP = '// ── at the top of the fragment shader ──';
+const VTOP = '// ── at the top of the vertex shader ──';
+const IN_MAIN = '// ── inside main() ──';
+const D = {
+  aPos: "// this corner's position, as stored in the mesh (object space)\nattribute vec3 aPos;",
+  aNormal: "// this corner's normal (which way the surface faces), from the mesh\nattribute vec3 aNormal;",
+  uModel: uniform('mat4', 'uModel', 'model matrix: places the bottle in the world (move, turn, scale)'),
+  vRel: varying('vec3', 'vRel', "this pixel's position measured from the bottle's pivot (sent by the vertex shader)"),
+  vAbove: varying('float', 'vAbove', 'how far above the liquid surface this pixel is (sent by the vertex shader)'),
+  vNormal: varying('vec3', 'vNormal', 'surface direction (sent by the vertex shader)'),
+  vWorld: varying('vec3', 'vWorld', "this pixel's position in the world (sent by the vertex shader)"),
+  uCamPos: uniform('vec3', 'uCamPos', 'camera position in the world (the app sends it)'),
+  uTime: uniform('float', 'uTime', 'time in seconds (the app sends it every frame)'),
+};
+/** Header + commented declarations: top(FTOP, 'vRel', uniform(...)) */
+const top = (head, ...items) => [head, ...items.map((k) => D[k] || k)].join('\n');
+const POS = '// working copy of the position, so we can change it\nvec3 pos = aPos;';
+const NRM = '// working copy of the normal\nvec3 normal = aNormal;';
+const N_ = '// surface direction, back to length 1 after blending\nvec3 N = normalize(vNormal);';
+const V_ = '// direction from this pixel towards the camera\nvec3 V = normalize(uCamPos - vWorld);';
+const L_ = '// direction towards the light (fixed: up and to the side)\nvec3 L = normalize(vec3(0.5, 0.8, 0.4));';
+const COL = '// the colour this pixel will show; starts black\nvec3 col = vec3(0.0);';
+const WORLD = `// this corner's position in the world
+vec3 worldPos = (uModel * vec4(pos, 1.0)).xyz;
+// the bottle's pivot (its origin, 0,0,0) moved into the world
+vec3 pivot = (uModel * vec4(0.0, 0.0, 0.0, 1.0)).xyz;`;
+const CPU = '🧠 Script pseudocode · runs on the CPU, not a shader';
 
 // ---- flask geometry ---------------------------------------------------------
 // The sphere (radius 1) is stretched to 1.3 high → the liquid can range from
@@ -182,22 +214,46 @@ float light = 0.35 + 0.65 * max(dot(N, L), 0.0);
 col = (vAbove > 0.0 ? vec3(0.45) : vec3(0.95, 0.3, 0.4)) * light;
 col = mix(col, vec3(1.0), 1.0 - smoothstep(0.0, 0.025, abs(vAbove)));   // the line itself`,
       }),
-      code: (v) => `float surface = ${f(fillToH(v.fr), 2)};   // the line
+      code: (v) => `${top(FTOP, 'vRel')}
+
+${IN_MAIN}
+${COL}
+// this pixel's height (which height exactly? see the next slides)
+float height = vRel.y;
+// the liquid line: fill ${Math.round(v.fr * 100)}% → this height
+float surface = ${f(fillToH(v.fr), 2)};
+// true when the pixel is above the line
 bool above = height > surface;
-col = above ? grey : pink;      // just looking, for now`,
+// just looking, for now: grey = would be thrown away, pink = kept
+col = above ? vec3(0.45) : vec3(0.95, 0.3, 0.4);
+${MAIN_END}`,
       after: steps('Fill line', FILL_STEPS, 1),
     },
     {
       title: 'Throwing pixels away: discard',
       body: `<p><code>discard</code> is a special fragment-shader command: <b>"forget this pixel, draw nothing here"</b>. No colour and no depth are written. It's as if the mesh had a hole there.</p>
 <p>So the whole "liquid" really is <b>one line</b>:</p>
-<pre class="code">if (height > surface) discard;</pre>
+<pre class="code">// above the liquid line? → throw this pixel away
+if (height > surface) discard;</pre>
 <p>Drag the fill. A faint glass shell is drawn around it so you can still see the bottle (we build the glass in part ⑥).</p>`,
       controls: [{ name: 'fr', label: 'fill level', min: 0, max: 1, step: 0.01, value: 0.55 }],
       shader: (v) => liqSpec({ fill: v.fr, face: 0, cull: true }),
-      code: (v) => `float surface = ${f(fillToH(v.fr), 2)};
-if (height > surface) discard;   // ✂ above the line: gone
-col = liquidColour * light;      // below: liquid`,
+      code: (v) => `${top(FTOP, 'vRel', 'vNormal')}
+
+${IN_MAIN}
+${N_}
+// this pixel's height, measured from the bottle's pivot
+float height = vRel.y;
+// the liquid line: fill ${Math.round(v.fr * 100)}% → this height
+float surface = ${f(fillToH(v.fr), 2)};
+// ✂ above the line: gone, nothing is drawn for this pixel
+if (height > surface) discard;
+${L_}
+// simple lighting: brighter where the surface faces the light
+float light = 0.3 + 0.7 * max(dot(N, L), 0.0);
+// below the line: liquid colour (red), lit
+vec3 col = vec3(0.95, 0.22, 0.32) * light;
+${MAIN_END}`,
       after: steps('Fill line', FILL_STEPS, 2) + `<div class="tip">Engine names for the same idea: <b>Alpha Clip</b> / <b>Alpha Clip Threshold</b> (Unity Shader Graph), <b>Opacity Mask</b> with Blend Mode <b>Masked</b> (Unreal), <code>clip(x)</code> in HLSL (discards when x &lt; 0).</div>
 <p class="small dim">Notice that the bottle now looks like a <b>cut-open, hollow shell</b> with no top surface. Part ② fixes that.</p>`,
       quiz: { q: 'What does <code>discard</code> do?', options: ['Skips this pixel completely: nothing is drawn there', 'Paints the pixel black', 'Makes the pixel 50% transparent'], answer: 0, explain: 'Discard = no colour, no depth. The pixel behind shows through, as if the mesh had a hole.' },
@@ -212,17 +268,25 @@ col = liquidColour * light;      // below: liquid`,
         { spec: (v) => liqSpec({ fill: 0.55, space: 0, tilt: v.t }), label: '<code>objectPos.y</code> ❌', caption: 'tilts with the bottle' },
         { spec: (v) => liqSpec({ fill: 0.55, space: 2, tilt: v.t }), label: 'world space ✅', caption: 'stays level' },
       ],
-      code: `// ❌ object space: the mesh's own coordinates
-float height = pos.y;
+      code: `${top(VTOP, 'aPos', 'uModel')}
+
+${IN_MAIN}
+${POS}
+// ❌ object space: the mesh's own coordinates (tilts with the bottle)
+float heightObject = pos.y;
 // ✅ world space: after the model matrix (position + rotation + scale)
-vec3 worldPos = (uModel * vec4(pos, 1.0)).xyz;`,
+vec3 worldPos = (uModel * vec4(pos, 1.0)).xyz;
+// height in the room: stays level whatever the tilt
+float heightWorld = worldPos.y;`,
       after: steps('Fill line', FILL_STEPS, 0),
     },
     {
       title: 'Move the bottle: measure from the pivot',
       body: `<p>Plain world height has a new problem. Lift the bottle and the liquid <b>stays at the same height in the room</b>, so it drains out (left). Put the bottle on a high shelf and it's empty!</p>
 <p>The fix: measure height <b>relative to the bottle's pivot</b> (its origin, the point it rotates around), but along the <b>world's</b> axes:</p>
-<pre class="code">vec3 rel = worldPos - pivotWorldPos;</pre>
+<pre class="code">// worldPos = this point in the world, pivotWorldPos = the bottle's origin in the world:
+// the difference is the point measured from the pivot, along the world's axes
+vec3 rel = worldPos - pivotWorldPos;</pre>
 <p>Now <code>rel.y</code> means "how far above the bottle's centre, measured straight up in the room". It moves with the bottle and ignores its rotation. This is exactly what we want.</p>`,
       controls: [
         { name: 'l', label: 'lift the bottle', min: -0.6, max: 0.6, step: 0.01, value: 0.45 },
@@ -232,10 +296,23 @@ vec3 worldPos = (uModel * vec4(pos, 1.0)).xyz;`,
         { spec: (v) => liqSpec({ h: 0.15, space: 1, lift: v.l, tilt: v.t }), label: '<code>worldPos.y</code> ❌', caption: 'drains when lifted' },
         { spec: (v) => liqSpec({ h: 0.15, space: 2, lift: v.l, tilt: v.t }), label: '<code>worldPos − pivot</code> ✅', caption: 'travels with the bottle' },
       ],
-      code: (v) => `vec3 worldPos = (uModel * vec4(pos, 1.0)).xyz;
-vec3 pivot    = (uModel * vec4(0.0, 0.0, 0.0, 1.0)).xyz;  // = (0, ${f(v.l, 2)}, 0)
-vec3 rel = worldPos - pivot;
-if (rel.y > 0.15) discard;`,
+      code: (v) => `// ===== vertex shader 📐 =====
+${top(VTOP, 'aPos', 'uModel')}
+// output to the fragment shader: position measured from the pivot
+varying vec3 vRel;
+
+${IN_MAIN}
+${POS}
+${WORLD.replace('the world\nvec3 pivot', `the world; here = (0, ${f(v.l, 2)}, 0)\nvec3 pivot`)}
+// world position minus pivot: moves with the bottle, ignores its tilt
+vRel = worldPos - pivot;
+
+// ===== fragment shader 🎨 =====
+${top(FTOP, 'vRel')}
+
+${IN_MAIN}
+// more than 0.15 above the pivot → throw the pixel away
+if (vRel.y > 0.15) discard;`,
       after: `<div class="tip">Why does <code>uModel × (0,0,0,1)</code> give the pivot? The point (0,0,0) in object space <i>is</i> the object's origin; the model matrix moves it to where the object stands in the world. (It's just the matrix's last column.)<br><b>Unity</b>: Shader Graph <i>Position (World)</i> − <i>Object › Position</i>. <b>Unreal</b>: <i>Absolute World Position</i> − <i>Object Position</i>, and remember Unreal is <b>Z-up</b>!</div>`,
       quiz: { q: 'A bottle\'s pivot is at world y = 3.0. A pixel of it is at world y = 3.4. What is <code>rel.y</code>?', options: ['0.4', '3.4', '6.4'], answer: 0, explain: 'rel = world − pivot = 3.4 − 3.0 = 0.4: the pixel is 0.4 units above the bottle\'s centre.' },
     },
@@ -246,33 +323,62 @@ if (rel.y > 0.15) discard;`,
 <li>It runs <b>once per vertex</b> (hundreds of times), not once per pixel (hundreds of thousands).</li>
 <li>Positions are <b>linear</b>: the GPU blends (interpolates) them across each triangle <b>perfectly</b>, so every pixel still gets its exact position.</li></ul>
 <div class="analogy">📦 The vertex shader writes a label on every corner of a triangle ("I'm 0.4 above the pivot"). The GPU then smoothly blends the labels across the triangle's surface, so each pixel receives its own in-between value for free.</div>`,
-      code: `// ---- vertex shader 📐 (once per vertex)
+      code: `// ===== vertex shader 📐 (runs once per vertex) =====
+${D.aPos}
+${D.uModel}
+// camera (view) and lens (projection) matrices, from the app
+uniform mat4 uView, uProj;
+// output: position measured from the pivot
 varying vec3 vRel;
 void main() {
-  vec3 worldPos = (uModel * vec4(position, 1.0)).xyz;
-  vec3 pivot    = (uModel * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-  vRel = worldPos - pivot;                // send it down
+  // this corner in the world
+  vec3 worldPos = (uModel * vec4(aPos, 1.0)).xyz;
+  // the bottle's pivot in the world
+  vec3 pivot = (uModel * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  // send it down: the GPU blends it across the triangle
+  vRel = worldPos - pivot;
+  // where this corner lands on screen
   gl_Position = uProj * uView * vec4(worldPos, 1.0);
 }
 
-// ---- fragment shader 🎨 (once per pixel)
-varying vec3 vRel;                        // arrives interpolated
+// ===== fragment shader 🎨 (runs once per pixel) =====
+// fragment shaders must pick a float precision
+precision mediump float;
+// liquid height above the pivot (a material setting)
+uniform float uFill;
+// liquid colour (a material setting)
+uniform vec3 uLiquid;
+// input: arrives blended between the triangle's corners
+varying vec3 vRel;
 void main() {
+  // above the liquid line → throw the pixel away
   if (vRel.y > uFill) discard;
-  gl_FragColor = vec4(liquidColour, 1.0);
+  // below: paint it the liquid colour (alpha 1 = opaque)
+  gl_FragColor = vec4(uLiquid, 1.0);
 }`,
       after: steps('Fill line', FILL_STEPS),
     },
     {
       title: 'Fill amount: from 0–1 to a height',
       body: `<p>Artists want a friendly <b>fill = 0…1</b> slider (empty → full), but the shader needs a <b>height</b>. Remap it with <code>mix</code>:</p>
-<pre class="code">float surface = mix(bottom, top, uFill01);</pre>
+<pre class="code">// fill amount: 0 = empty … 1 = full (an artist slider)
+uniform float uFill01;
+// … inside main():
+// lowest and highest liquid heights, measured from the pivot
+float bottom = -1.3, top = 1.3;
+// slide between them: 0 → bottom, 0.5 → halfway, 1 → top
+float surface = mix(bottom, top, uFill01);</pre>
 <p>Our flask goes from −1.3 (bottom) to +1.3 (top) around its pivot, so 0.5 → 0.0 (half full, right through the pivot).</p>
 <p>The graph shows the remap; the dot is the current slider value.</p>`,
       controls: [{ name: 'fr', label: 'fill (0–1)', min: 0, max: 1, step: 0.01, value: 0.7 }],
       shader: (v) => liqSpec({ fill: v.fr }),
       graph: { fns: () => [{ f: (x) => -FH + 2 * FH * x, label: 'surface = mix(−1.3, 1.3, fill)' }], opts: (v) => ({ xmin: 0, xmax: 1, ymin: -1.5, ymax: 1.5, points: [{ x: v.fr, y: fillToH(v.fr), label: f(fillToH(v.fr), 2) }] }) },
-      code: (v) => `float surface = mix(-1.3, 1.3, ${f(v.fr, 2)});   // = ${f(fillToH(v.fr), 2)}
+      code: (v) => `${top(FTOP, 'vRel')}
+
+${IN_MAIN}
+// fill ${f(v.fr, 2)} → a height between −1.3 (bottom) and 1.3 (top) = ${f(fillToH(v.fr), 2)}
+float surface = mix(-1.3, 1.3, ${f(v.fr, 2)});
+// above the line → throw the pixel away
 if (vRel.y > surface) discard;`,
       after: `<div class="tip">With a <b>tilted</b> or oddly-shaped bottle, "50%" is no longer exactly half the volume. Games almost always accept this (players can't measure it). If you need it, the script can correct the height from the bottle's bounds as it rotates.</div>` + series(0),
     },
@@ -469,12 +575,27 @@ const crossSection = (el, v) => {
   }
 };
 
-const frontBackCode = `if (vAbove > 0.0) discard;
+const frontBackCode = `${top(FTOP, 'vAbove', 'vNormal')}
+${uniform('vec3', 'uLiquid', 'liquid colour (a material setting)')}
+${uniform('vec3', 'uTop', 'colour of the liquid\'s top surface (a material setting)')}
+
+${IN_MAIN}
+${N_}
+${COL}
+// above the liquid line → throw the pixel away
+if (vAbove > 0.0) discard;
+${L_}
+// simple lighting: brighter where the surface faces the light
+float light = 0.3 + 0.7 * max(dot(N, L), 0.0);
+// front face = the outside skin of the bottle
 if (gl_FrontFacing) {
-  col = liquidColour * light;        // the side of the liquid
+  // the side of the liquid: lit liquid colour
+  col = uLiquid * light;
 } else {
-  col = surfaceColour;               // the fake top!
-}`;
+  // back face = inside of the far wall: paint it as the top!
+  col = uTop;
+}
+${MAIN_END}`;
 
 const surfConcept = {
   id: 'effects.liquid-surface',
@@ -501,7 +622,11 @@ const surfConcept = {
 <p>Here front = <b style="color:#ff7a7a">red</b>, back = <b style="color:#6b9bff">blue</b>. Drag the fill: all the blue you see is the inside wall, visible through the cut.</p>`,
       controls: [{ name: 'fr', label: 'fill', min: 0.1, max: 0.95, step: 0.01, value: 0.55 }],
       shader: (v) => liqSpec({ fill: v.fr, face: 2, glass: 0 }),
-      code: 'col = gl_FrontFacing ? red : blue;   // built-in bool in GLSL',
+      code: `${IN_MAIN} (fragment shader)
+// gl_FrontFacing: a built-in bool, true on front faces (the outside skin)
+// front → red, back (the inside of the far wall) → blue
+vec3 col = gl_FrontFacing ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+${MAIN_END}`,
       after: `<div class="tip"><code>gl_FrontFacing</code> (GLSL) = <code>SV_IsFrontFace</code> (HLSL) = <b>Is Front Face</b> node (Unity Shader Graph) = <b>TwoSidedSign</b> node (Unreal: +1 front, −1 back). Turning culling off: <b>Render Face: Both</b> (Unity) / <b>Two Sided</b> ✓ (Unreal) / <code>Cull Off</code> (ShaderLab).</div>` + steps('Fake surface', SURF_STEPS, 1),
     },
     {
@@ -539,10 +664,21 @@ const surfConcept = {
         { spec: (v) => liqSpec({ fill: v.fr, flat: 0 }), label: 'wall normal <code>N</code> ❌', caption: 'looks like a bowl' },
         { spec: (v) => liqSpec({ fill: v.fr, flat: 1 }), label: 'up normal ✅', caption: 'flat surface' },
       ],
-      code: `} else {
-  vec3 surfN = vec3(0.0, 1.0, 0.0);   // flat liquid points up
-  col = surfaceColour * (0.55 + 0.45 * max(dot(surfN, L), 0.0));
-}`,
+      code: `${FTOP}
+${uniform('vec3', 'uTop', 'colour of the liquid\'s top surface (a material setting)')}
+
+${IN_MAIN}
+// (the discard and the front-face branch from before go here)
+${COL}
+${L_}
+// back face = the fake surface
+if (!gl_FrontFacing) {
+  // a flat liquid surface points straight up
+  vec3 surfN = vec3(0.0, 1.0, 0.0);
+  // light it with that normal instead of the wall's
+  col = uTop * (0.55 + 0.45 * max(dot(surfN, L), 0.0));
+}
+${MAIN_END}`,
       after: steps('Fake surface', SURF_STEPS, 3),
     },
     {
@@ -675,12 +811,28 @@ const WOB_STEPS = [
   'Add <b>ripples</b> per pixel (non-linear → fragment shader)',
   'Drive <code>wob</code> from outside (part ④)',
 ];
-const WOB_VERT_CODE = `// vertex shader 📐
-vRel = worldPos - pivot;
-float surface = uFill + uWobble.x * vRel.x + uWobble.y * vRel.z;
-vAbove = vRel.y - surface;        // varying: + above, − below
+const WOB_VERT_CODE = `// ===== vertex shader 📐 =====
+${top(VTOP, 'aPos', 'uModel')}
+${uniform('float', 'uFill', 'liquid height at the pivot (a material setting)')}
+${uniform('vec2', 'uWobble', 'surface slope along x and z (sent by the script, part ④)')}
+// output: how far above the sloped surface this corner is
+varying float vAbove;
 
-// fragment shader 🎨
+${IN_MAIN}
+${POS}
+${WORLD}
+// position measured from the pivot (part ①)
+vec3 rel = worldPos - pivot;
+// height of the sloped surface straight above / below this corner
+float surface = uFill + uWobble.x * rel.x + uWobble.y * rel.z;
+// + above the surface, − below; the GPU blends it per pixel
+vAbove = rel.y - surface;
+
+// ===== fragment shader 🎨 =====
+${top(FTOP, 'vAbove')}
+
+${IN_MAIN}
+// above the surface → throw the pixel away
 if (vAbove > 0.0) discard;`;
 /** Per-pixel version of the same plane (for the comparison slide). */
 const perPixel = (spec) => ({ ...spec, frag: spec.frag.replace('float above = vAbove;', 'float above = vRel.y - (uFill + uWob.x * vRel.x + uWob.y * vRel.z);') });
@@ -743,7 +895,13 @@ surface(+1) = ${f(v.fl, 2)} + ${f(v.s, 2)} = ${f(v.fl + v.s, 2)}`,
       title: 'Tilt the surface\'s normal too',
       body: `<p>In part ② the fake surface used the normal (0, 1, 0), "straight up". Once the surface is sloped, its normal must <b>lean</b> with it, or the lighting won't match the shape.</p>
 <p>A surface that rises by <code>wob.x</code> for every step in x has the normal:</p>
-<pre class="code">vec3 surfN = normalize(vec3(-wob.x, 1.0, -wob.y));</pre>
+<pre class="code">// surface slope: x = along x, y = along z (a material setting)
+uniform vec2 uWob;
+// … inside main():
+// short name for the slope
+vec2 wob = uWob;
+// "up", leaned away from the side that rises, back to length 1
+vec3 surfN = normalize(vec3(-wob.x, 1.0, -wob.y));</pre>
 <p>Read it like this: start from "up" (0, 1, 0), then lean it <b>away</b> from the side that rises (that's the minus sign). <code>normalize</code> makes it length 1 again.</p>`,
       controls: [{ name: 'x', label: 'wob.x', min: -0.8, max: 0.8, step: 0.01, value: 0.5 }],
       shaders: [
@@ -770,7 +928,11 @@ surface(+1) = ${f(v.fl, 2)} + ${f(v.s, 2)} = ${f(v.fl + v.s, 2)}`,
     {
       title: 'Ripples belong in the fragment shader',
       body: `<p>Real liquid also <b>ripples</b>. Add a small travelling sine wave to the height:</p>
-<pre class="code">above += amp * sin(vRel.x * freq - uTime * 4.0);</pre>
+<pre class="math" data-label="✏️ The ripple · maths, not shader code">height above the surface  +=  amp × sin(x × freq − time × 4)
+
+amp  = how tall the waves are
+freq = how close together they are
+− time × 4 = makes them travel along x</pre>
 <p>A sine is <b>curvy</b> (non-linear). Computed per vertex (left), the GPU can only draw <b>straight segments between vertices</b>, so the wave edge becomes jagged, especially at high frequency. Computed per pixel (right), it's smooth.</p>
 <p>Raise the frequency and compare.</p>`,
       controls: [
@@ -781,17 +943,20 @@ surface(+1) = ${f(v.fl, 2)} + ${f(v.s, 2)} = ${f(v.fl + v.s, 2)}`,
         { spec: (v) => liqSpec({ fill: 0.55, rip: v.a, ripF: v.fq, ripV: true, liq: LIQ.green, wob: [0.2, 0] }), label: 'sine per vertex ❌', caption: 'jagged edge' },
         { spec: (v) => liqSpec({ fill: 0.55, rip: v.a, ripF: v.fq, liq: LIQ.green, wob: [0.2, 0] }), label: 'sine per pixel ✅', caption: 'smooth wave' },
       ],
-      code: (v) => `// vertex 📐: the linear plane
-vAbove = vRel.y - surface;
-// fragment 🎨: the curvy part
+      code: (v) => `${top(FTOP, 'vAbove', 'vRel', 'uTime')}
+
+${IN_MAIN}
+// vAbove = the flat, linear plane, already done per vertex (previous slide)
+// the curvy part, per pixel: add a wave travelling along x
 float above = vAbove + ${f(v.a, 3)} * sin(vRel.x * ${f(v.fq, 1)} - uTime * 4.0);
+// above the wavy surface → throw the pixel away
 if (above > 0.0) discard;`,
       after: steps('Wobble', WOB_STEPS, 3) + '<div class="tip">Scale the ripple amplitude by how much the liquid is moving (e.g. <code>length(wob)</code>), so it ripples while sloshing and goes calm when still.</div>',
     },
     {
       title: 'Who moves the numbers?',
       body: `<p>The shader now accepts <code>uWobble</code>, but something has to <b>change it over time</b>. The quickest fake, all inside the shader, is a <b>decaying sine</b>: a wobble that rocks back and forth and fades out.</p>
-<pre class="code">wob.x = amount * exp(-damping * t) * sin(speed * t);</pre>
+<pre class="math" data-label="✏️ Decaying sine · maths, not shader code">wob.x = amount × exp(−damping × t) × sin(speed × t)</pre>
 <ul><li><code>sin(speed·t)</code>: rocks back and forth</li><li><code>exp(−damping·t)</code>: shrinks from 1 towards 0, so it fades</li></ul>
 <p>Here <code>t</code> restarts every 4 s, as if someone bumped the bottle.</p>`,
       controls: [
@@ -895,36 +1060,43 @@ const PHYS_STEPS = [
   'Send the result to the material as <code>WobbleX</code> / <code>WobbleZ</code>',
 ];
 const LOOP_CODE = `// ── ONCE, when the bottle spawns ──
-tilt    = (0, 0)   // slope sent to the shader
-tiltVel = (0, 0)   // how fast the slope changes
+// the surface slope sent to the shader (x, z), starts level
+tilt    = (0, 0)
+// how fast the slope is changing, starts still
+tiltVel = (0, 0)
+// remember where the bottle starts…
 lastPos = bottle.position
+// …and that it isn't moving yet
 lastVel = (0, 0, 0)
 
 // ── EVERY FRAME ──
-// ① never simulate a huge step
+// ① seconds since last frame, capped: never simulate a huge step
 dt = min(frameDeltaTime, 1/30)
 
-// ② how fast is the bottle moving?
+// ② how fast is the bottle moving? (distance moved ÷ time)
 vel = (bottle.position - lastPos) / dt
 // ③ how fast is that speed changing?
 acc = (vel - lastVel) / dt
+// remember this frame's position for next frame…
 lastPos = bottle.position
+// …and this frame's velocity
 lastVel = vel
 
 // ④ the spring: three pushes on the tilt
-force = - stiffness * tilt     // back to level
-        - damping * tiltVel    // calm down
-        - kick * acc.xz        // bottle's jerk
+//    back to level  ·  calm down  ·  lag behind the bottle's jerk
+force = - stiffness * tilt - damping * tiltVel - kick * acc.xz
 
-// ⑤ push changes speed, speed changes tilt
+// ⑤ the push changes the speed…
 tiltVel += force * dt
+// …and the speed changes the tilt
 tilt    += tiltVel * dt
 
-// ⑥ safety net
+// ⑥ safety net: the surface can never flip
 tilt = clamp(tilt, -maxTilt, maxTilt)
 
-// ⑦ hand the two numbers to the shader
+// ⑦ hand the two numbers to the shader (material parameters)
 material.setFloat("WobbleX", tilt.x)
+// (tilt.y holds the z slope)
 material.setFloat("WobbleZ", tilt.y)`;
 
 /** Simulate the loop (semi-implicit Euler) for one kick, for graphs. */
@@ -1030,7 +1202,9 @@ const physConcept = {
     {
       title: 'Velocity and acceleration, from positions',
       body: `<p>The script only knows <b>where the bottle is</b> each frame. Two subtractions give the rest:</p>
-<pre class="code">velocity     = (position − lastPosition) / dt
+<pre class="math" data-label="${CPU}">// change in position, per second
+velocity     = (position − lastPosition) / dt
+// change in velocity, per second
 acceleration = (velocity − lastVelocity) / dt</pre>
 <p>(<code>dt</code> = seconds since the last frame, e.g. 1/60.)</p>
 <p>Example at 10 frames per second (dt = 0.1 s), the bottle's x position: <b>0.0 → 0.0 → 0.1 → 0.3</b></p>
@@ -1043,7 +1217,8 @@ acceleration = (velocity − lastVelocity) / dt</pre>
     {
       title: 'The update loop, line by line',
       body: `<p>Here's the whole script. It's engine-agnostic pseudo-code that fits in Unity's <code>Update()</code>, Unreal's <code>Tick</code>, Godot's <code>_process</code>…</p>`,
-      code: LOOP_CODE,
+      math: LOOP_CODE,
+      mathLabel: CPU,
       after: `<ol class="small">
 <li><b>Clamp dt</b>: if the game hitches (one 0.5 s frame), a big step would fling the spring around. Never simulate more than ~1/30 s at once.</li>
 <li><b>Velocity</b> from the position change.</li>
@@ -1064,11 +1239,15 @@ acceleration = (velocity − lastVelocity) / dt</pre>
     {
       title: 'The popular shortcut',
       body: `<p>Many tutorials use an even simpler script: no spring, just the <b>decaying sine</b> from part ③, re-energised by movement:</p>
-<pre class="code">// every frame
-wobbleAmount += length(velocity) * strength * dt   // movement adds energy
-wobbleAmount  = lerp(wobbleAmount, 0, recovery * dt) // fades out
+<pre class="math" data-label="${CPU}">// ── every frame ──
+// moving the bottle adds energy (faster = more)
+wobbleAmount += length(velocity) * strength * dt
+// the energy fades out a bit every frame, towards 0
+wobbleAmount  = lerp(wobbleAmount, 0, recovery * dt)
+// rock back and forth, as big as the energy
 wobbleX = wobbleAmount * sin(time * speed)
-wobbleZ = wobbleAmount * sin(time * speed + 1.57)   // a quarter-turn later</pre>
+// same along z, a quarter-turn later (1.57 ≈ π/2): it swirls
+wobbleZ = wobbleAmount * sin(time * speed + 1.57)</pre>
 <table class="small" style="width:100%;border-collapse:collapse;margin-top:8px">
 <tr><th style="text-align:left"></th><th style="text-align:left">Decaying sine</th><th style="text-align:left">Spring</th></tr>
 <tr><td>Code</td><td>✅ tiny</td><td>✅ small</td></tr>
@@ -1234,21 +1413,30 @@ const UE_MAP = [
   { g: 'pow(1 − N·V, k) rim', u: 'Fresnel', why: 'Built-in rim term (Exponent input).' },
 ];
 
-const BP_TICK = `Event Tick (Delta Seconds)
- │
- ├─ dt  = Min(Delta Seconds, 0.033)
- ├─ Loc = Liquid ▸ Get World Location
- ├─ Vel = (Loc − LastLoc) / dt              ← Vector − Vector, Vector / Float
- ├─ Acc = (Vel − LastVel) / dt
- ├─ Set LastLoc = Loc ; Set LastVel = Vel
- │
- ├─ ForceX = −Stiffness·TiltX − Damping·TiltVelX − Kick·Acc.X
- ├─ ForceY = −Stiffness·TiltY − Damping·TiltVelY − Kick·Acc.Y   (Y, not Z!)
- ├─ TiltVelX += ForceX·dt ;  TiltX = Clamp(TiltX + TiltVelX·dt, −MaxTilt, MaxTilt)
- ├─ TiltVelY += ForceY·dt ;  TiltY = Clamp(TiltY + TiltVelY·dt, −MaxTilt, MaxTilt)
- │
- ├─ LiquidMID ▸ Set Scalar Parameter Value ("WobbleX", TiltX)
- └─ LiquidMID ▸ Set Scalar Parameter Value ("WobbleY", TiltY)`;
+const BP_TICK = `// ── Event Tick (Delta Seconds) ── runs every frame
+// time step, capped so one slow frame can't explode the spring
+dt  = Min(Delta Seconds, 0.033)
+// where the liquid mesh is now (cm)
+Loc = Liquid ▸ Get World Location
+// velocity: distance moved per second (Vector − Vector, then Vector / Float)
+Vel = (Loc − LastLoc) / dt
+// acceleration: change of velocity per second
+Acc = (Vel − LastVel) / dt
+// remember both for next frame
+Set LastLoc = Loc ;  Set LastVel = Vel
+
+// spring along X: back to level, calm down, lag behind the jerk
+ForceX = −Stiffness·TiltX − Damping·TiltVelX − Kick·Acc.X
+// same along Y (Y, not Z: Z is up in Unreal!)
+ForceY = −Stiffness·TiltY − Damping·TiltVelY − Kick·Acc.Y
+// force → speed, speed → tilt (clamped so it never flips), along X…
+TiltVelX += ForceX·dt ;  TiltX = Clamp(TiltX + TiltVelX·dt, −MaxTilt, MaxTilt)
+// …and along Y
+TiltVelY += ForceY·dt ;  TiltY = Clamp(TiltY + TiltVelY·dt, −MaxTilt, MaxTilt)
+
+// send both numbers to this bottle's material
+LiquidMID ▸ Set Scalar Parameter Value ("WobbleX", TiltX)
+LiquidMID ▸ Set Scalar Parameter Value ("WobbleY", TiltY)`;
 
 const ueConcept = {
   id: 'effects.liquid-unreal',
@@ -1284,10 +1472,13 @@ ${chain(nd('Absolute World Position'), nd('Subtract', 'node', 'A − B'), '<b>Re
 ${chain('<b>Rel</b>', nd('Component Mask', 'node', 'R only'), '<b>Rel.X</b>')}
 ${chain('<b>Rel</b>', nd('Component Mask', 'node', 'G only'), '<b>Rel.Y</b>')}
 ${chain('<b>Rel</b>', nd('Component Mask', 'node', 'B only'), '<b>Rel.Z</b> <span class="small dim">= height ⬆</span>')}`,
-      code: `// the same thing in shader code (cm)
+      codeLang: 'HLSL · Unreal Custom node',
+      code: `// the same thing as a Custom node (Output Type: Float 1)
+// inputs wired in: AbsoluteWorldPosition, ObjectPosition (both float3, cm)
+// this pixel's position measured from the bottle's pivot
 float3 rel = AbsoluteWorldPosition - ObjectPosition;
-// Z is up in Unreal!
-float height = rel.z;`,
+// Z is up in Unreal: the height is the z (B) part
+return rel.z;`,
       after: '<div class="tip">Tidy graphs: put this in a <b>Named Reroute</b> called "Rel", or collapse the whole liquid setup into a <b>Material Function</b> (MF_LiquidMask) you can reuse on every bottle.</div>',
     },
     {
@@ -1299,10 +1490,15 @@ ${chain('both + ' + nd('Fill', 'param'), nd('Add', 'node', '(two Adds)'), '<b>Su
 ${chain(nd('Rel.Z'), nd('Subtract', 'node', '− Surface'), '<b>Above</b>')}
 <p>Finally turn "above" into a 0/1 mask with an <b>If</b> node: A = Above, B = 0.</p>
 ${chain('<b>Above</b>', nd('If', 'node', 'A&gt;B → 0 · A==B → 1 · A&lt;B → 1'), nd('Opacity Mask', 'pin'))}`,
-      code: `// the same graph as code
-float surface = Fill + rel.x * WobbleX + rel.y * WobbleY;
-float above   = rel.z - surface;
-OpacityMask   = above > 0 ? 0 : 1;     // the If node = our discard`,
+      codeLang: 'HLSL · Unreal Custom node',
+      code: `// the same graph as a Custom node (Output Type: Float 1 → Opacity Mask)
+// inputs wired in: Rel (float3), Fill, WobbleX, WobbleY (floats)
+// height of the sloped surface above / below this pixel (X and Y are flat)
+float surface = Fill + Rel.x * WobbleX + Rel.y * WobbleY;
+// how far above that surface this pixel is (Z is up)
+float above = Rel.z - surface;
+// 0 = clipped (our discard), 1 = kept: what the If node does
+return above > 0 ? 0 : 1;`,
       after: '<div class="tip">Artist-friendly fill: make the parameter <b>Fill01</b> (0–1) and remap it with ' + nd('Lerp') + ' between the bottle\'s bottom and top heights (e.g. ± half of the <b>Object Bounds</b> height), as in part ①.</div>',
     },
     {
@@ -1312,12 +1508,16 @@ OpacityMask   = above > 0 ? 0 : 1;     // the If node = our discard`,
 ${chain('<b>Above</b>', nd('VertexInterpolator', 'node', 'VS in · PS out'), nd('Add', 'node', '+ ripple (per pixel)'), nd('If'), nd('Opacity Mask', 'pin'))}
 <p><b>b) World Position Offset: move vertices.</b> Push the liquid <b>inwards</b> so it sits inside the glass (part ⑥), or squash it like jelly:</p>
 ${chain(nd('VertexNormalWS'), nd('Multiply', 'node', '× −Thickness'), nd('World Position Offset', 'pin'))}`,
-      code: `// roughly what Unreal generates:
-// ── vertex 📐 (per vertex)
-Interp0 = rel.z - surface;
-WPO = VertexNormalWS * -Thickness;
-// ── pixel 🎨 (interpolated + detail)
-float above = Interp0 + ripple;`,
+      mathLabel: '⚙️ Roughly what Unreal builds from the graph · not code you write',
+      math: `// ── vertex 📐 (per vertex) ──
+// everything before the VertexInterpolator: the linear plane
+Interp0 = Rel.z − Surface
+// World Position Offset: push the corner inwards along its normal
+WPO = VertexNormalWS × −Thickness
+
+// ── pixel 🎨 (per pixel) ──
+// Interp0 arrives blended across the triangle; add curvy detail here
+Above = Interp0 + Ripple`,
       after: '<div class="tip">World Position Offset is an <b>offset</b> (added to the vertex position), not a new position. The Absolute World Position seen by the pixel shader already includes it.</div>',
     },
     {
@@ -1333,10 +1533,15 @@ ${chain(nd('(−WobbleX, −WobbleY, 1)', 'node', 'Append + Normalize'), nd('Ler
       title: 'Step 6: Blueprint — a material you can change',
       body: `<p>Make an Actor Blueprint <b>BP_Bottle</b> with a Static Mesh component <b>Liquid</b> (material M_Liquid). Parameters on the material asset are shared by every bottle, so each bottle needs <b>its own</b> copy to change at runtime:</p>
 <p><b>Event BeginPlay</b>:</p>
-<pre class="code">Create Dynamic Material Instance
+<pre class="math" data-label="🧩 Blueprint steps · runs on the CPU, not a shader">// make this bottle its own copy of the material…
+Create Dynamic Material Instance
+// …on the Liquid component's first material slot, copied from M_Liquid
    Target: Liquid   Element Index: 0   Source: M_Liquid
+// keep it in a variable so Tick can change its parameters
    → Promote to variable  LiquidMID
+// remember where the bottle starts…
 Set LastLoc = Liquid ▸ Get World Location
+// …and that it isn't moving yet
 Set LastVel = (0, 0, 0)</pre>
 <p><b>Variables</b> (Float unless noted): TiltX, TiltY, TiltVelX, TiltVelY, LastLoc (Vector), LastVel (Vector), and <b>Instance Editable</b> tuning values Stiffness (~90), Damping (~3), Kick (~0.006, since cm!), MaxTilt (~0.6).</p>`,
       after: `<div class="tip"><b>Many bottles?</b> Skip dynamic instances: in the material, select the WobbleX parameter and tick <b>Use Custom Primitive Data</b> (index 0; WobbleY → index 1). In the Blueprint, call <b>Set Custom Primitive Data Float</b> on the Liquid component instead. The value lives on the component, all bottles share one material, and they still batch nicely.</div>`,
@@ -1344,7 +1549,8 @@ Set LastVel = (0, 0, 0)</pre>
     {
       title: 'Step 7: Blueprint — the Tick graph',
       body: `<p>This is the loop from part ④, as Blueprint nodes. Each line is a small group of nodes (math nodes, Get/Set variable):</p>`,
-      code: BP_TICK,
+      math: BP_TICK,
+      mathLabel: '🧩 Blueprint steps · runs on the CPU, not a shader',
       after: `<ul class="small">
 <li>The kick uses <b>Acc.X and Acc.Y</b> (horizontal in Unreal). Acc.Z is up and down, which doesn't tilt a surface.</li>
 <li>If the bottle <b>simulates physics</b>, replace the position maths with <b>Get Physics Linear Velocity</b>.</li>

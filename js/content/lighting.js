@@ -1,5 +1,5 @@
 // Topic — Lighting: normals, diffuse, ambient, specular, rim, toon, multiple lights, normal maps.
-import { tf, q, distinct, f, v, n, nv, G, h, canvas2d, vectorPlane, arrow, css } from './_kit.js';
+import { tf, q, distinct, f, v, n, nv, G, h, canvas2d, vectorPlane, arrow, css, FRAG_TOP, MAIN_START, MAIN_END, uniform } from './_kit.js';
 
 // ================================================================ shared helpers
 const rad = (d) => (d * Math.PI) / 180;
@@ -31,6 +31,43 @@ const LAMB = 'float d = max(dot(N, uL), 0.0);\ncol = uAlb * d;';
 const HALF = 'float d = dot(N, uL) * 0.5 + 0.5;\ncol = uAlb * d;';
 const lambert = (L, alb = GREY) => sph(LAMB, { uniforms: { uL: L, uAlb: alb } });
 const lcode = (L) => `vec3 L = normalize(${v(L, 2)}); // points TOWARD the light`;
+
+// ---------------------------------------------------------------- display-only snippet context
+// (never fed to a shader: these build the complete, commented snippets shown in lessons)
+/** Light direction line for display, comment on its own line. */
+const lcodeC = (L) => `// unit arrow from this point TOWARD the light (slider)\nvec3 L = normalize(${v(L, 2)});`;
+const MESH_TOP = `// ── at the top of the fragment shader ──
+// the surface normal, sent by the vertex shader
+varying vec3 vNormal;
+// this pixel's position in the world, sent by the vertex shader
+varying vec3 vWorld;`;
+const MESH_START = `// ── inside main() ──
+// unit normal: which way the surface faces here
+// (blending between vertices shortens it, so re-normalize)
+vec3 N = normalize(vNormal);
+// short name for this pixel's world position
+vec3 P = vWorld;
+// the colour this pixel will show; starts black
+vec3 col = vec3(0.0);`;
+const CTX = {
+  V: [uniform('vec3', 'uCamPos', 'camera position in the world (set by the app)'),
+    '// unit arrow from this point TOWARD the camera\nvec3 V = normalize(uCamPos - P);'],
+  L: [uniform('vec3', 'uLightDir', 'direction TOWARD the light (set by the app)'),
+    '// unit arrow from this point TOWARD the light\nvec3 L = normalize(uLightDir);'],
+  albedo: ['', "// the surface's own colour (albedo), e.g. orange\nvec3 albedo = vec3(1.0, 0.55, 0.25);"],
+  d: ['', '// diffuse (Lambert): how much this point faces the light, 0..1\nfloat d = max(dot(N, L), 0.0);'],
+};
+/**
+ * Display-only: wrap `body` in a complete, commented mesh fragment shader.
+ * need: space-separated subset of 'L V albedo d' (adds their declarations); top: extra globals.
+ */
+const lit = (body, need = '', top = '') => {
+  const ks = ['L', 'V', 'albedo', 'd'].filter((k) => need.split(' ').includes(k));
+  const g = [MESH_TOP, ...ks.map((k) => CTX[k][0]).filter(Boolean), top].filter(Boolean);
+  const m = [MESH_START, ...ks.map((k) => CTX[k][1])];
+  return `${g.join('\n')}\n\n${m.join('\n')}\n${body}\n${MAIN_END}`;
+};
+const NORMAL_MAP = uniform('sampler2D', 'uNormalMap', 'the normal map texture (a material setting)');
 
 /** JS mirror of the fake sphere: normal at uv, or null outside the circle */
 const sphN = (u, w) => {
@@ -200,30 +237,68 @@ export default {
   blurb: 'Normals, diffuse, specular, rim, toon and normal maps — how shaders fake light.',
   cheatsheet: `
 <p><b>Vectors</b> (all normalized): <code>N</code> surface normal, <code>L</code> toward the light, <code>V</code> toward the camera.</p>
-<pre class="code">vec3 N = normalize(vNormal);
-vec3 V = normalize(uCamPos - P);
-// visualise normals
-col = N * 0.5 + 0.5;
-// Lambert diffuse
+<pre class="code">// ── at the top of the fragment shader ──
+// surface normal, sent by the vertex shader
+varying vec3 vNormal;
+// this pixel's world position, sent by the vertex shader
+varying vec3 vWorld;
+// texture coordinates, sent by the vertex shader
+varying vec2 vUv;
+// tangent (the direction u grows along the surface), from the vertex shader
+varying vec3 vTangent;
+// camera position in the world (set by the app)
+uniform vec3 uCamPos;
+// direction TOWARD the light (set by the app)
+uniform vec3 uLightDir;
+// the light's colour (set by the app)
+uniform vec3 uLightCol;
+// the normal map texture (a material setting)
+uniform sampler2D uNormalMap;
+
+// ── inside main() ──
+// unit normal (re-normalize: interpolation shortens it)
+vec3 N = normalize(vNormal);
+// unit arrow TOWARD the camera
+vec3 V = normalize(uCamPos - vWorld);
+// unit arrow TOWARD the light
+vec3 L = normalize(uLightDir);
+// debug view: show normals as colour with  N * 0.5 + 0.5
+
+// normal map: unpack the 0..1 colour back into a −1..1 normal
+vec3 nt = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
+// tangent T: along the texture's u direction
+vec3 T = normalize(vTangent);
+// bitangent B: along v, perpendicular to N and T
+vec3 B = cross(N, T);
+// rotate the map's normal from tangent space into the world
+N = normalize(T * nt.x + B * nt.y + N * nt.z);
+
+// Lambert diffuse: 1 facing the light … 0 side-on or away
 float d = max(dot(N, L), 0.0);
-// Half-Lambert (soft, no black side)
+// Half-Lambert: soft, no pitch-black side
 float hl = dot(N, L) * 0.5 + 0.5;
-// hemisphere ambient
-vec3 amb = mix(ground, sky, N.y * 0.5 + 0.5);
-// Phong / Blinn-Phong specular
+// toon: 3 flat bands (or step(0.5, d), or a ramp texture)
+float t = floor(d * 3.0) / 3.0;
+// hemisphere ambient: brown from below, blue sky from above
+vec3 amb = mix(vec3(0.4, 0.25, 0.12), vec3(0.45, 0.7, 1.0), N.y * 0.5 + 0.5);
+// Phong: the light's mirror bounce off the surface
 vec3 R = reflect(-L, N);
-float ph = pow(max(dot(R, V), 0.0), shininess);
+// highlight where R hits the eye (32 = shininess: higher → tighter)
+float ph = pow(max(dot(R, V), 0.0), 32.0);
+// Blinn-Phong: the direction halfway between L and V
 vec3 H = normalize(L + V);
-float bp = pow(max(dot(N, H), 0.0), shininess);
-// Fresnel / rim
-float rim = pow(1.0 - max(dot(N, V), 0.0), power);
-// toon
-float t = floor(d * 3.0) / 3.0;   // or step(0.5, d), or a ramp texture
-// combine
-col = albedo * (amb + lightCol * d) + lightCol * bp + rimCol * rim;
-// normal map (tangent space)
-vec3 nt = texture2D(uNormalMap, uv).xyz * 2.0 - 1.0;
-N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
+// highlight where N lines up with H (needs ~4× Phong's shininess)
+float bp = pow(max(dot(N, H), 0.0), 128.0);
+// Fresnel / rim: bright where the surface is seen edge-on
+float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+// the surface's own colour (albedo), e.g. orange
+vec3 albedo = vec3(1.0, 0.55, 0.25);
+// the rim's colour, e.g. light blue
+vec3 rimCol = vec3(0.3, 0.7, 1.0);
+// combine: diffuse tinted by albedo, specular only by the light, rim on top
+vec3 col = albedo * (amb + uLightCol * d) + uLightCol * bp + rimCol * rim;
+// send the colour to the screen
+gl_FragColor = vec4(col, 1.0);</pre>
 <p>Diffuse doesn't care where the camera is; specular and Fresnel do. Colour textures are sRGB, normal maps are linear data.</p>`,
   concepts: [
     // ================================================================== 1. NORMALS
@@ -246,11 +321,15 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
           title: 'Seeing normals as colour',
           body: `<p>A normal has three numbers <code>(x, y, z)</code>, and so does a colour <code>(r, g, b)</code>. So we can just <b>show the normal as a colour</b>!</p>
 <p>One snag: normal components go from <b>-1 to 1</b>, but colours only show 0 to 1 (negative = black). So we squash the range:</p>
-<pre class="code">col = N * 0.5 + 0.5;  // -1 → 0,   0 → 0.5,   1 → 1</pre>
+<pre class="math">colour = N × 0.5 + 0.5      (−1 → 0,   0 → 0.5,   1 → 1)</pre>
 <p>Use the slider to look at one channel at a time (as grey).</p>`,
           controls: [{ name: 'ch', label: 'show: 0 = all, 1 = x(red), 2 = y(green), 3 = z(blue)', min: 0, max: 3, step: 1, value: 0 }],
           shader: (vv) => sph('vec3 c = N * 0.5 + 0.5;\nif (uCh > 0.5) c = vec3(uCh < 1.5 ? c.r : uCh < 2.5 ? c.g : c.b);\ncol = c;', { uniforms: { uCh: vv.ch } }),
-          code: (vv) => ['col = N * 0.5 + 0.5;            // all three', 'col = vec3(N.x * 0.5 + 0.5);   // x: right = bright, left = dark', 'col = vec3(N.y * 0.5 + 0.5);   // y: top = bright, bottom = dark', 'col = vec3(N.z * 0.5 + 0.5);   // z: facing you = bright, edge = mid grey'][vv.ch],
+          code: (vv) => lit([
+            '// squash −1..1 into 0..1; x → red, y → green, z → blue\ncol = N * 0.5 + 0.5;',
+            '// N.x squashed to 0..1, as grey: right = bright, left = dark\ncol = vec3(N.x * 0.5 + 0.5);',
+            '// N.y squashed to 0..1, as grey: top = bright, bottom = dark\ncol = vec3(N.y * 0.5 + 0.5);',
+            '// N.z squashed to 0..1, as grey: facing you = bright, edge = mid grey\ncol = vec3(N.z * 0.5 + 0.5);'][vv.ch]),
           after: '<div class="note"><b>Reddish = faces right (+x), greenish = faces up (+y), bluish = faces you (+z).</b> This "normal colour" view is the #1 debugging tool for lighting.</div>',
         },
         {
@@ -261,7 +340,18 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
 <p>The app has this built in as <code>sphereNormal(uv)</code> (xyz = normal, w = 1 inside the circle). Step through it:</p>`,
           controls: [{ name: 'st', label: 'step', min: 1, max: 3, step: 1, value: 1 }],
           shader: (vv) => ({ frag: `vec2 p = uv * 2.0 - 1.0;\nfloat r2 = dot(p, p);\nfloat z = sqrt(max(0.0, 1.0 - r2));\nif (uSt < 1.5) col = vec3(p * 0.5 + 0.5, 0.0);\nelse if (uSt < 2.5) col = vec3(z);\nelse col = vec3(p, z) * 0.5 + 0.5;\ncol *= step(r2, 1.0);`, uniforms: { uSt: vv.st } }),
-          code: (vv) => ['vec2 p = uv * 2.0 - 1.0;   // x,y of the normal\ncol = vec3(p * 0.5 + 0.5, 0.0);', 'float z = sqrt(1.0 - dot(p, p)); // how much it faces you\ncol = vec3(z);', 'vec3 N = vec3(p, z);   // = sphereNormal(uv).xyz\ncol = N * 0.5 + 0.5;'][vv.st - 1],
+          code: (vv) => `${FRAG_TOP}
+
+${MAIN_START}
+// centre the square: p goes −1..1 = the normal's x and y
+vec2 p = uv * 2.0 - 1.0;
+${[
+  '// show x as red, y as green (squashed to 0..1)\ncol = vec3(p * 0.5 + 0.5, 0.0);',
+  '// z from length 1 = x² + y² + z²: 1 in the middle, 0 at the rim\n// (max() avoids sqrt of a negative outside the circle)\nfloat z = sqrt(max(0.0, 1.0 - dot(p, p)));\n// show how much it faces you, as grey\ncol = vec3(z);',
+  '// z from length 1 = x² + y² + z²: 1 in the middle, 0 at the rim\n// (max() avoids sqrt of a negative outside the circle)\nfloat z = sqrt(max(0.0, 1.0 - dot(p, p)));\n// the full normal: what sphereNormal(uv).xyz gives you\nvec3 N = vec3(p, z);\n// show it as colour\ncol = N * 0.5 + 0.5;'][vv.st - 1]}
+// black outside the circle (where x² + y² > 1)
+col *= step(dot(p, p), 1.0);
+${MAIN_END}`,
           after: '<div class="tip">💡 Handy fact for later games: on this fake sphere, the spot whose normal is <code>N</code> sits at <code>uv = N.xy * 0.5 + 0.5</code>.</div>',
         },
         {
@@ -274,7 +364,7 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
             { spec: mesh3d('col = N * 0.5 + 0.5;', 'torus', { camera: { spin: 0.5 } }), caption: 'torus' },
             { spec: mesh3d('col = N * 0.5 + 0.5;', 'cube', { camera: { spin: 0.5 } }), caption: 'cube: flat faces → flat colours' },
           ],
-          code: 'vec3 N = normalize(vNormal); // re-normalize after interpolation\ncol = N * 0.5 + 0.5;',
+          code: lit('// show the normal as colour (−1..1 squashed into 0..1)\ncol = N * 0.5 + 0.5;'),
           quiz: { q: 'A cube face looks perfectly flat light-green in the normal view. Which way does it face?', options: ['Up (+y)', 'Right (+x)', 'Toward the camera (+z)'], answer: 0, explain: 'Light green ≈ (0.5, 1, 0.5) → N = (0, 1, 0): straight up.' },
         },
       ],
@@ -384,11 +474,16 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
         {
           title: 'The dot product IS the cosine',
           body: `<p>From vector maths: for two <b>unit</b> vectors, <code>dot(N, L) = cos θ</code>. So the whole law is one line:</p>
-<pre class="code">float d = dot(N, L);</pre>
+<pre class="math">d = dot(N, L) = cos θ</pre>
 <p><code>L</code> is the direction <b>from the surface toward the light</b> (not where the light is shining to — a classic mix-up!).</p>`,
           controls: [{ name: 'a', label: 'θ (°)', min: 0, max: 180, step: 1, value: 45 }],
           graph: { fns: () => [{ f: (x) => Math.cos(rad(x)), label: 'dot(N,L) = cos θ' }], opts: (vv) => ({ xmin: 0, xmax: 180, ymin: -1.1, ymax: 1.1, xstep: 45, ystep: 0.5, points: [{ x: vv.a, y: Math.cos(rad(vv.a)), label: Math.cos(rad(vv.a)).toFixed(2) }] }) },
-          code: (vv) => `// θ = ${vv.a}°\nfloat d = dot(N, L); // = ${Math.cos(rad(vv.a)).toFixed(3)}\n// 0° → 1 (facing the light)\n// 90° → 0 (light just grazes it)\n// >90° → negative (facing away)`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (vv) => `θ = ${vv.a}°  →  dot(N, L) = cos ${vv.a}° = ${Math.cos(rad(vv.a)).toFixed(3)}
+
+   0°  →  1          (facing the light)
+  90°  →  0          (light just grazes it)
+ >90°  →  negative   (facing away)`,
         },
         {
           title: 'Light a sphere',
@@ -399,7 +494,11 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
             { name: 'z', label: 'light toward you (z)', min: -1, max: 1, step: 0.05, value: 0.5 },
           ],
           shader: (vv) => sph('float d = dot(N, uL);\ncol = d > 0.0 ? vec3(d) : vec3(-d, 0.0, 0.0);', { uniforms: { uL: ldir(vv.a, vv.z) } }),
-          code: (vv) => `${lcode(ldir(vv.a, vv.z))}\nfloat d = dot(N, L);\n// white = lit, red = NEGATIVE (facing away)`,
+          code: (vv) => lit(`${lcodeC(ldir(vv.a, vv.z))}
+// cos of the angle between normal and light: −1..1
+float d = dot(N, L);
+// positive → white (lit); NEGATIVE (facing away) → red
+col = d > 0.0 ? vec3(d) : vec3(-d, 0.0, 0.0);`),
           after: '<div class="note">The line where white meets red is where <code>dot(N, L) = 0</code>. Artists call it the <b>terminator</b> — the edge between day and night on the Moon.</div>',
         },
         {
@@ -411,20 +510,30 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
             { spec: (vv) => sph('float d = dot(N, uL);\ncol = vec3(d + 0.25);', { uniforms: { uL: ldir(vv.a, 0.3) } }), label: '<code>dot + 0.25</code> ❌' },
             { spec: (vv) => sph('float d = max(dot(N, uL), 0.0);\ncol = vec3(d + 0.25);', { uniforms: { uL: ldir(vv.a, 0.3) } }), label: '<code>max(dot, 0) + 0.25</code> ✅' },
           ],
-          code: 'float d = max(dot(N, L), 0.0);   // HLSL: saturate(dot(N, L))',
+          code: lit(`// Lambert: negative (facing away) is clamped to 0
+// (HLSL often writes saturate(dot(N, L)) instead)
+float d = max(dot(N, L), 0.0);
+// add a little base light: the back side gets 0.25, not less
+col = vec3(d + 0.25);`, 'L'),
           after: '<div class="tip">💡 In HLSL you\'ll often see <code>saturate(dot(N, L))</code> — clamp to 0..1. Unreal\'s material editor does this lighting for you; in Shader Graph custom lighting you\'d write it with a Dot Product + Saturate node.</div>',
         },
         {
           title: 'Albedo: the surface colour',
           body: `<p>The diffuse term only says <i>how much</i> light arrives. The surface's own colour (<b>albedo</b>, a.k.a. base colour) decides which part of that light bounces back:</p>
-<pre class="code">col = albedo * max(dot(N, L), 0.0);</pre>
+<pre class="math">colour = albedo × max(dot(N, L), 0)</pre>
 <p>Multiply! White albedo returns everything; a red surface returns only red.</p>`,
           controls: [
             { name: 'hu', label: 'albedo hue', min: 0, max: 1, step: 0.01, value: 0.07 },
             { name: 'a', label: 'light angle (°)', min: 0, max: 360, step: 5, value: 60 },
           ],
           shader: (vv) => lambert(ldir(vv.a, 0.6), hsv(vv.hu, 0.7, 0.95)),
-          code: (vv) => `vec3 albedo = ${v(hsv(vv.hu, 0.7, 0.95), 2)};\n${lcode(ldir(vv.a, 0.6))}\nfloat d = max(dot(N, L), 0.0);\ncol = albedo * d;`,
+          code: (vv) => lit(`// the surface's own colour (albedo hue slider)
+vec3 albedo = ${v(hsv(vv.hu, 0.7, 0.95), 2)};
+${lcodeC(ldir(vv.a, 0.6))}
+// how much light arrives: 0..1
+float d = max(dot(N, L), 0.0);
+// the surface bounces back its own colour of that light
+col = albedo * d;`),
         },
         {
           title: 'Same formula on a real mesh',
@@ -432,7 +541,9 @@ N = normalize(T * nt.x + B * nt.y + N * nt.z);</pre>
 <p>The torus spins, but the light is fixed in the world — notice the lit side stays on the same side of the <i>screen</i>.</p>`,
           controls: [{ name: 'a', label: 'light angle (°)', min: 0, max: 360, step: 5, value: 45 }],
           shader: (vv) => mesh3d(LAMB, 'torus', { uniforms: { uL: ldir(vv.a, 0.6), uAlb: ORANGE }, camera: { spin: 0.4 } }),
-          code: (vv) => `vec3 N = normalize(vNormal);\n${lcode(ldir(vv.a, 0.6))}\ncol = albedo * max(dot(N, L), 0.0);`,
+          code: (vv) => lit(`${lcodeC(ldir(vv.a, 0.6))}
+// Lambert diffuse, tinted by the surface colour
+col = albedo * max(dot(N, L), 0.0);`, 'albedo'),
           quiz: { q: 'You move the camera around a Lambert-lit statue. What happens to the shading on the statue?', options: ['Nothing — diffuse doesn\'t depend on the camera', 'The bright part follows the camera', 'It gets darker'], answer: 0, explain: 'Lambert only uses N and L. The viewer V is not in the formula at all.' },
         },
       ],

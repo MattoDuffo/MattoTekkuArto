@@ -4,6 +4,54 @@ import { tf, q, distinct, f, G, h, shaderView, FRAG_TOP, MAIN_START, MAIN_END, u
 // ---------------------------------------------------------------- display snippets (never fed to a shader)
 /** A complete fragment snippet: app inputs, then globals (uniforms, helper functions), then main(). */
 const frag = (globals, body) => [FRAG_TOP, ...[].concat(globals).filter(Boolean), `${MAIN_START}\n${body}\n${MAIN_END}`].join('\n\n');
+/** Body of an fBm loop with the given octave count, lacunarity and gain (display only). */
+const fbmLoop = (oct, lac, gain) => `// running total of all layers
+float v = 0.0;
+// strength (amplitude) of the current layer
+float a = 0.5;
+// the first layer: 3 noise cells across
+vec2 p = uv * 3.0;
+// one pass per octave (${oct} here)
+for (int i = 0; i < ${oct}; i++) {
+  // add this layer of noise at its strength
+  v += a * vnoise(p);
+  // lacunarity: next layer ×${f(lac, 1)} the frequency (finer)
+  p *= ${f(lac, 1)};
+  // gain: next layer ×${f(gain, 2)} the strength (fainter)
+  a *= ${f(gain, 2)};
+}
+// show the total as grey
+col = vec3(v);`;
+/** Display version of vor() (jitter 1), every line commented. */
+const VOR_SHOW = `${decl('hash', 'hash2')}
+
+// Voronoi: x = F1 (distance to the nearest point),
+// y = F2 (distance to the 2nd nearest), z = random id of the nearest cell
+vec3 vor(vec2 p) {
+  // which grid cell we're in
+  vec2 i = floor(p);
+  // where inside that cell (0..1)
+  vec2 f = fract(p);
+  // nearest distance so far (start far away)
+  float d1 = 8.0;
+  // 2nd-nearest distance so far
+  float d2 = 8.0;
+  // id of the nearest cell so far
+  float id = 0.0;
+  // visit our cell and its 8 neighbours
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    // offset to that neighbour cell
+    vec2 g = vec2(float(x), float(y));
+    // distance to that cell's random point
+    float d = length(g + hash2(i + g) - f);
+    // new nearest: the old nearest becomes 2nd, remember this cell's id
+    if (d < d1) { d2 = d1; d1 = d; id = hash(i + g); }
+    // not nearest, but closer than the 2nd: new 2nd
+    else if (d < d2) { d2 = d; }
+  }
+  // pack the three answers into one vec3
+  return vec3(d1, d2, id);
+}`;
 const U_TIME = uniform('float', 'uTime', 'seconds since the app started (the app sends it every frame)');
 
 // ---------------------------------------------------------------- JS mirrors (for graphs & answers)
@@ -342,8 +390,9 @@ float noise1(float x) {
   float i = floor(x);
   // 0..1: how far we are towards the next grid point
   float t = fract(x);
-  // random heights at the left and right grid points
+  // random height at the left grid point
   float a = hash1(i);
+  // random height at the right grid point
   float b = hash1(i + 1.0);
 ${['  // blocky: just hold the left height\n  return a;', '  // linear: a straight line from a to b\n  return mix(a, b, t);', '  // smooth: fade from a to b, flat at both ends\n  return mix(a, b, t * t * (3.0 - 2.0 * t));'][v.m]}
 }`,
@@ -377,8 +426,9 @@ fade(t)  = t × t × (3 − 2t)
           shader: (v) => ({ defs: VN_MODE, frag: 'vec2 p = uv * 5.0;\ncol = vec3(vnM(p, uM));\ncol = mix(col, vec3(1.0, 0.2, 0.3), gridLine(p) * uG);', uniforms: { uM: v.m, uG: v.g } }),
           code: (v) => frag(decl('hash'), `// 5 grid cells across the square
 vec2 p = uv * 5.0;
-// i = which cell we're in, f = where inside it (0..1)
+// which grid cell we're in
 vec2 i = floor(p);
+// where inside that cell (0..1)
 vec2 f = fract(p);
 ${['// blocky: blend amount always 0 → no blending\nvec2 u = vec2(0.0);', '// linear: blend amount = position in the cell\nvec2 u = f;', '// smooth: the fade curve, flat at both ends\nvec2 u = f * f * (3.0 - 2.0 * f);'][v.m]}
 // blend the two bottom corners along x
@@ -558,12 +608,21 @@ float dots(vec2 p){ vec2 c = floor(p + 0.5); return 1.0 - smoothstep(0.05, 0.08,
             frag: 'vec2 p = uv * uK;\ncol = vec3(gnoise(p));\ncol = mix(col, vec3(1.0, 0.3, 0.4), arrows(p));\ncol = mix(col, vec3(0.2, 0.8, 1.0), dots(p));',
             uniforms: { uK: v.k },
           }),
-          code: (v) => `vec2 p = uv * ${f(v.k)};\n// at each corner c:  g = grad2(c)  (a random unit arrow)\ncol = vec3(gnoise(p));`,
+          code: (v) => frag(decl('gnoise'), `// ${v.k} grid cells across the square
+vec2 p = uv * ${f(v.k)};
+// smooth hills: every grid corner c gets a random arrow, grad2(c)
+col = vec3(gnoise(p));`),
         },
         {
           title: 'Each corner makes a tilted ramp',
           body: `<p>For a pixel, each of the 4 corners asks: "how far is this pixel <b>along my arrow</b>?" That's a <b>dot product</b>:</p>
-<pre class="code">float a = dot(grad2(corner), p - corner);</pre>
+<pre class="code">${decl('grad2')}
+
+// one corner's ramp: how far p is along that corner's arrow
+float ramp(vec2 p, vec2 corner) {
+  // arrow · (offset from the corner): 0 at the corner, + in front, − behind
+  return dot(grad2(corner), p - corner);
+}</pre>
 <p>It's 0 at the corner itself, positive in front of the arrow, negative behind — a tilted <b>ramp</b>. Pick a corner below to see its ramp alone (mid-grey = 0), or 4 to see them blended.</p>`,
           controls: [{ name: 'c', label: 'corner: 0 BL · 1 BR · 2 TL · 3 TR · 4 blended', min: 0, max: 4, step: 1, value: 0 }],
           shader: (v) => ({
@@ -580,7 +639,17 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
             frag: 'vec2 p = uv * 2.0 + 0.3;\ncol = vec3(0.5 + (uC < 3.5 ? 0.35 : 0.7) * cornerRamp(p, uC));\ncol = mix(col, vec3(1.0, 0.2, 0.3), gridL(p));',
             uniforms: { uC: v.c },
           }),
-          code: (v) => v.c < 4 ? `// only the ${['bottom-left', 'bottom-right', 'top-left', 'top-right'][v.c]} corner's ramp:\nfloat r = dot(grad2(corner), p - corner);\ncol = vec3(0.5 + 0.7 * r);` : `// all four ramps, blended with the same fade as value noise\nfloat n = mix(mix(a, b, u.x), mix(c, d, u.x), u.y);\ncol = vec3(0.5 + 0.7 * n);`,
+          code: (v) => v.c < 4 ? frag(decl('grad2'), `// 2 cells across (nudged so the corners are easy to see)
+vec2 p = uv * 2.0 + 0.3;
+// the ${['bottom-left', 'bottom-right', 'top-left', 'top-right'][v.c]} corner of this pixel's cell
+vec2 corner = floor(p) + vec2(${['0.0, 0.0', '1.0, 0.0', '0.0, 1.0', '1.0, 1.0'][v.c]});
+// how far along that corner's arrow this pixel is
+float r = dot(grad2(corner), p - corner);
+// 0 → mid-grey, positive → lighter, negative → darker
+col = vec3(0.5 + 0.35 * r);`) : frag(decl('gnoise'), `// 2 cells across (nudged so the corners are easy to see)
+vec2 p = uv * 2.0 + 0.3;
+// all four ramps, blended with the same fade as value noise
+col = vec3(gnoise(p));`),
         },
         {
           title: 'Zero at every grid point',
@@ -669,7 +738,8 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>Multiply: <code>noise(uv * k)</code> spans <b>k cells</b> across the square. This k is the <b>frequency</b>.</p>`,
           controls: [{ name: 'k', label: 'frequency k', min: 1, max: 40, step: 1, value: 4 }],
           shader: (v) => ({ frag: 'col = vec3(gnoise(uv * uK));', uniforms: { uK: v.k } }),
-          code: (v) => `col = vec3(gnoise(uv * ${f(v.k)})); // ${v.k} cells across → features ≈ ${n3(1 / v.k)} wide`,
+          code: (v) => frag(decl('gnoise'), `// ${v.k} cells across → features about ${n3(1 / v.k)} uv wide
+col = vec3(gnoise(uv * ${f(v.k)}));`),
           after: '<div class="analogy">🔍 It\'s like a zoom lens in reverse: bigger k = zooming <b>out</b> on an infinite noise landscape, so you see more hills, each one smaller.</div>',
         },
         {
@@ -678,7 +748,9 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p><b>Double k → features half as big.</b> Here's a 1D slice. Try k = 2, 4, 8.</p>`,
           controls: [{ name: 'k', label: 'k', min: 1, max: 16, step: 1, value: 2 }],
           graph: { fns: (v) => [{ f: (x) => gn1(x * v.k), label: `gnoise(x * ${v.k})` }], opts: { xmin: 0, xmax: 1, ymin: -0.05, ymax: 1.05 } },
-          code: (v) => `float y = gnoise(x * ${f(v.k)});\n// ~${v.k} bumps between x = 0 and 1`,
+          math: (v) => `y = noise(x × ${v.k})
+→ about ${v.k} bumps between x = 0 and 1
+feature size ≈ 1 / k = 1 / ${v.k} = ${n3(1 / v.k)}`,
         },
         {
           title: 'Stretching and scrolling',
@@ -690,7 +762,12 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
             { name: 's', label: 'scroll speed (x)', min: 0, max: 3, step: 0.1, value: 0.5 },
           ],
           shader: (v) => ({ frag: 'col = vec3(gnoise(uv * uK + vec2(uTime * uS, 0.0)));', uniforms: { uK: [v.kx, v.ky], uS: v.s } }),
-          code: (v) => `vec2 p = uv * vec2(${f(v.kx)}, ${f(v.ky)});\np += vec2(uTime * ${f(v.s, 1)}, 0.0); // scroll\ncol = vec3(gnoise(p));`,
+          code: (v) => frag([U_TIME, decl('gnoise')], `// a different number of cells along x and y → streaks
+vec2 p = uv * vec2(${f(v.kx)}, ${f(v.ky)});
+// slide along x as time passes → the noise scrolls
+p += vec2(uTime * ${f(v.s, 1)}, 0.0);
+// sample the noise at the stretched, moving position
+col = vec3(gnoise(p));`),
           quiz: { q: '<code>noise(uv * vec2(2.0, 30.0))</code> gives…', options: ['Horizontal streaks (stretched along x)', 'Vertical streaks', 'Very fine uniform noise'], answer: 0, explain: 'Few cells along x (wide features), many along y (thin features) → long horizontal streaks.' },
         },
         {
@@ -703,7 +780,8 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
             { spec: (v) => ({ frag: 'col = vec3(gnoise(uv * uK + vec2(uTime, 0.0)));', uniforms: { uK: v.k } }), label: 'uv*k + t' },
             { spec: (v) => ({ frag: 'col = vec3(gnoise((uv + vec2(uTime * 0.25, 0.0)) * uK));', uniforms: { uK: v.k } }), label: '(uv + t*0.25)*k' },
           ],
-          code: (v) => `// left : moves 1 cell/s = ${n3(1 / v.k)} uv/s (slower as k grows)\n// right: moves 0.25 uv/s, whatever k is`,
+          math: (v) => `left:  uv × k + t           → 1 cell/s = 1 / ${v.k} = ${n3(1 / v.k)} uv/s (slower as k grows)
+right: (uv + t × 0.25) × k  → 0.25 uv/s, whatever k is`,
         },
       ],
       games: [
@@ -785,11 +863,13 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>Watch the table of frequencies and amplitudes update as you add octaves.</p>`,
           controls: [{ name: 'o', label: 'octaves', min: 1, max: 6, step: 1, value: 3 }],
           shader: (v) => ({ defs: FBM_N, frag: 'col = vec3(fbmRaw(uv * 3.0, uO, 2.0, 0.5));', uniforms: { uO: v.o } }),
-          code: (v) => {
+          code: (v) => frag(decl('vnoise'), fbmLoop(v.o, 2, 0.5)),
+          math: (v) => {
             let rows = '', fr = 3, a = 0.5, s = 0;
-            for (let i = 0; i < v.o; i++) { s += a; rows += `\n// octave ${i + 1}: frequency ${n3(fr)}, amplitude ${n3(a)}`; fr *= 2; a *= 0.5; }
-            return `float v = 0.0, a = 0.5;\nvec2 p = uv * 3.0;\nfor (int i = 0; i < ${v.o}; i++) {\n  v += a * vnoise(p);\n  p *= 2.0;   // finer\n  a *= 0.5;   // fainter\n}${rows}\n// max possible total = ${n3(s)}`;
+            for (let i = 0; i < v.o; i++) { s += a; rows += `octave ${i + 1}: frequency ${n3(fr)}, amplitude ${n3(a)}\n`; fr *= 2; a *= 0.5; }
+            return `${rows}max possible total = ${n3(s)}`;
           },
+          mathLabel: '✏️ The octaves, as numbers',
           after: '<div class="note">Why fainter? Small details should be small bumps. If every octave were full strength, the result would look like harsh static.</div>',
         },
         {
@@ -803,7 +883,7 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
             { name: 'g', label: 'gain', min: 0.2, max: 0.9, step: 0.05, value: 0.5 },
           ],
           shader: (v) => ({ defs: FBM_N, frag: 'float n = fbmN(uv * 3.0, 6.0, uL, uG);\ncol = vec3((n - 0.5) * 1.8 + 0.5);', uniforms: { uL: v.l, uG: v.g } }),
-          code: (v) => `// 6 octaves\nfor (int i = 0; i < 6; i++) {\n  v += a * vnoise(p);\n  p *= ${f(v.l, 1)};   // lacunarity\n  a *= ${f(v.g, 2)};  // gain\n}`,
+          code: (v) => frag(decl('vnoise'), fbmLoop(6, v.l, v.g)),
         },
         {
           title: 'Amplitudes add up',
@@ -819,7 +899,7 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
             for (let i = 0; i < v.o; i++) { bars.push(a); s += a; a *= v.g; }
             el.innerHTML = `<div style="position:relative;display:flex;height:22px;border-radius:6px;overflow:hidden;background:#22252f;margin:6px 0">${bars.map((b, i) => `<div style="width:${(b / 2.5) * 100}%;background:hsl(${200 + i * 25},70%,${55 - i * 4}%);border-right:1px solid #000"></div>`).join('')}<div style="position:absolute;left:40%;top:0;bottom:0;border-left:2px dashed #fff"></div></div><div class="small dim">each block = one octave's amplitude · dashed line = 1.0</div>`;
           },
-          code: (v) => { let a = 0.5, s = 0; const parts = []; for (let i = 0; i < v.o; i++) { parts.push(n3(a)); s += a; a *= v.g; } return `// amplitudes: ${parts.join(' + ')}\n// total     = ${n3(s)}`; },
+          math: (v) => { let a = 0.5, s = 0; const parts = []; for (let i = 0; i < v.o; i++) { parts.push(n3(a)); s += a; a *= v.g; } return `amplitudes: ${parts.join(' + ')}\ntotal     = ${n3(s)}`; },
           quiz: { q: 'Gain 0.5, starting amplitude 0.5, 3 octaves. What is the maximum total?', options: ['0.875', '1.5', '0.75', '1.0'], answer: 0, explain: '0.5 + 0.25 + 0.125 = 0.875.' },
         },
         {
@@ -933,7 +1013,11 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>Near a point → dark. Far from all points → bright. Each point "owns" the pixels closest to it: those are its <b>cell</b>.</p>
 <div class="analogy">🏪 <b>Analogy:</b> shops in a city. Every house goes to its nearest shop. The borders between shop territories form the cell pattern.</div>`,
           shader: { defs: VOR, frag: 'vec3 v = vor(uv * 5.0, 1.0);\ncol = vec3(v.x);\ncol = mix(col, vec3(1.0, 0.3, 0.3), 1.0 - smoothstep(0.03, 0.06, v.x));' },
-          code: '// one random point per grid cell\nfloat d = distance_to_nearest_point(uv * 5.0);\ncol = vec3(d);  // red dots = the points',
+          code: frag(decl('voronoi'), `// distance to the nearest random point, 5 cells across
+// (the red dots in the picture mark the points)
+float d = voronoi(uv * 5.0);
+// near a point = dark, far from all points = bright
+col = vec3(d);`),
         },
         {
           title: 'One point per grid cell',
@@ -941,7 +1025,13 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>The <b>jitter</b> slider scales that random offset. At 0, every point sits in its cell's centre → a regular grid of circles. At 1, fully random → organic cells.</p>`,
           controls: [{ name: 'j', label: 'jitter', min: 0, max: 1, step: 0.05, value: 0.3 }],
           shader: (v) => ({ defs: VOR + VN_MODE, frag: 'vec2 p = uv * 5.0;\nvec3 v = vor(p, uJ);\ncol = vec3(v.x);\ncol = mix(col, vec3(1.0, 0.3, 0.3), 1.0 - smoothstep(0.03, 0.06, v.x));\ncol = mix(col, vec3(0.3, 0.6, 1.0), gridLine(p) * 0.6);', uniforms: { uJ: v.j } }),
-          code: (v) => `vec2 point = cell + 0.5 + ${f(v.j, 2)} * (hash2(cell) - 0.5);`,
+          code: (v) => `${decl('hash2')}
+
+// where the random point of a grid cell sits
+vec2 cellPoint(vec2 cell) {
+  // cell centre (+0.5), pushed by a random offset (−0.5..0.5) × jitter
+  return cell + 0.5 + ${f(v.j, 2)} * (hash2(cell) - 0.5);
+}`,
         },
         {
           title: 'Why check the neighbours?',
@@ -960,7 +1050,27 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 }`,
             frag: 'col = vec3(vorS(uv * 5.0, uS));', uniforms: { uS: v.s },
           }),
-          code: (v) => v.s ? 'for (int y = -1; y <= 1; y++)\n  for (int x = -1; x <= 1; x++) {\n    vec2 g = vec2(float(x), float(y));\n    md = min(md, length(g + hash2(i + g) - f));\n  }' : '// only the point in my own cell:\nmd = length(hash2(i) - f);\n// → wrong near borders!',
+          code: (v) => `${decl('hash2')}
+
+// distance from p to the nearest random point
+float nearest(vec2 p) {
+  // which grid cell we're in
+  vec2 i = floor(p);
+  // where inside that cell (0..1)
+  vec2 f = fract(p);
+${v.s ? `  // closest distance found so far (start far away)
+  float md = 8.0;
+  // visit the 3×3 block of cells around ours (9 points)
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    // offset to that neighbour cell
+    vec2 g = vec2(float(x), float(y));
+    // distance to the neighbour's point; keep the smallest
+    md = min(md, length(g + hash2(i + g) - f));
+  }
+  // the nearest of all 9
+  return md;` : `  // only the point in my own cell → wrong near borders!
+  return length(hash2(i) - f);`}
+}`,
         },
         {
           title: 'Distance → bubbles, cell id → colours',
@@ -968,7 +1078,14 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>Also remember <b>which point</b> was nearest. Hash that cell's id → <b>one random value per Voronoi cell</b> → stained glass, cobblestones, crystal facets.</p>`,
           controls: [{ name: 'm', label: '0 F1 · 1 1−F1 · 2 dots · 3 cell colour', min: 0, max: 3, step: 1, value: 0 }],
           shader: (v) => ({ defs: VOR, frag: 'vec3 v = vor(uv * 5.0, 1.0);\nif (uM < 0.5) col = vec3(v.x);\nelse if (uM < 1.5) col = vec3(1.0 - v.x);\nelse if (uM < 2.5) col = vec3(1.0 - step(0.25, v.x));\nelse col = hsv2rgb(vec3(v.z, 0.6, 0.9));', uniforms: { uM: v.m } }),
-          code: (v) => ['col = vec3(F1);', 'col = vec3(1.0 - F1);', 'col = vec3(1.0 - step(0.25, F1)); // dots of radius 0.25', 'col = hsv2rgb(vec3(cellId, 0.6, 0.9)); // random hue per cell'][v.m],
+          code: (v) => frag(v.m === 3 ? [VOR_SHOW, decl('hsv2rgb')] : VOR_SHOW, `// F1, F2 and cell id, 5 cells across
+vec3 v = vor(uv * 5.0);
+${[
+  '// distance to the nearest point as grey\ncol = vec3(v.x);',
+  '// flipped: bright at the points → glowing blobs\ncol = vec3(1.0 - v.x);',
+  '// white dots of radius 0.25 around each point\ncol = vec3(1.0 - step(0.25, v.x));',
+  '// the cell id as a hue → a random colour per cell\ncol = hsv2rgb(vec3(v.z, 0.6, 0.9));',
+][v.m]}`),
         },
         {
           title: 'F2 − F1: cracks',
@@ -976,7 +1093,14 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>So <code>F2 − F1</code> is a "distance to the border" — threshold it for cracks, dried mud, scales, cell walls.</p>`,
           controls: [{ name: 'w', label: 'crack width', min: 0.01, max: 0.3, step: 0.01, value: 0.06 }],
           shader: (v) => ({ defs: VOR, frag: 'vec3 v = vor(uv * 5.0, 1.0);\nfloat edge = v.y - v.x;\nfloat crack = 1.0 - smoothstep(uW, uW + 0.02, edge);\ncol = mix(vec3(0.75, 0.55, 0.35), vec3(0.15, 0.08, 0.05), crack);', uniforms: { uW: v.w } }),
-          code: (v) => `float edge = F2 - F1;   // 0 on the border\nfloat crack = 1.0 - smoothstep(${f(v.w, 2)}, ${f(v.w + 0.02, 2)}, edge);\ncol = mix(mud, darkCrack, crack);`,
+          code: (v) => frag(VOR_SHOW, `// F1, F2 and cell id, 5 cells across
+vec3 v = vor(uv * 5.0);
+// F2 − F1: 0 on a border, bigger deeper inside a cell
+float edge = v.y - v.x;
+// 1 within ${f(v.w, 2)} of a border (soft over 0.02), else 0
+float crack = 1.0 - smoothstep(${f(v.w, 2)}, ${f(v.w + 0.02, 2)}, edge);
+// light mud colour, dark brown in the cracks
+col = mix(vec3(0.75, 0.55, 0.35), vec3(0.15, 0.08, 0.05), crack);`),
           after: '<div class="tip">💡 Unity: <b>Voronoi</b> node (outputs <i>Out</i> = F1 and <i>Cells</i> = cell id; "Angle Offset" animates the points). Unreal: <b>Noise</b> node → Voronoi, or <b>VoronoiNoise</b> material function. Used for caustics, skin cells, lizard scales, cracked earth.</div>',
           quiz: { q: 'A pixel is exactly on the border between two cells. F2 − F1 is…', options: ['0', '1', 'The cell size'], answer: 0, explain: 'Both points are equally far → F1 = F2 → difference 0. That\'s why F2−F1 lights up the cell borders.' },
         },
@@ -1106,7 +1230,12 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>Drag the threshold: more and more of the "landscape" sinks below the water line.</p>`,
           controls: [{ name: 't', label: 'threshold', min: 0, max: 1, step: 0.01, value: 0.5 }],
           shader: (v) => ({ frag: 'float n = fbm(uv * 4.0);\nfloat land = step(uT, n);\ncol = mix(vec3(0.1, 0.3, 0.7), vec3(0.3, 0.7, 0.3), land);', uniforms: { uT: v.t } }),
-          code: (v) => `float n = fbm(uv * 4.0);\nfloat land = step(${f(v.t, 2)}, n);   // 1 where n ≥ ${f(v.t, 2)}\ncol = mix(water, grass, land);`,
+          code: (v) => frag(decl('fbm'), `// a "height" 0..1 at this pixel (fractal noise)
+float n = fbm(uv * 4.0);
+// 1 (land) where the height is at least ${f(v.t, 2)}, else 0 (water)
+float land = step(${f(v.t, 2)}, n);
+// blue water, green grass
+col = mix(vec3(0.1, 0.3, 0.7), vec3(0.3, 0.7, 0.3), land);`),
           after: '<div class="analogy">🌊 Think of the noise as a height map and the threshold as the sea level. Raise the sea → fewer, smaller islands.</div>',
         },
         {
@@ -1118,7 +1247,12 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
             { name: 'w', label: 'softness w', min: 0.01, max: 0.3, step: 0.01, value: 0.1 },
           ],
           shader: (v) => ({ frag: 'float n = fbm(uv * 3.0 + vec2(uTime * 0.05, 0.0));\nfloat c = smoothstep(uT - uW, uT + uW, n);\ncol = mix(vec3(0.3, 0.55, 0.95), vec3(1.0), c);', uniforms: { uT: v.t, uW: v.w } }),
-          code: (v) => `float n = fbm(uv * 3.0 + vec2(uTime * 0.05, 0.0));\nfloat c = smoothstep(${f(v.t - v.w, 2)}, ${f(v.t + v.w, 2)}, n);\ncol = mix(sky, white, c);`,
+          code: (v) => frag([U_TIME, decl('fbm')], `// fractal noise, drifting slowly to the right over time
+float n = fbm(uv * 3.0 + vec2(uTime * 0.05, 0.0));
+// soft edge: 0 below ${f(v.t - v.w, 2)}, 1 above ${f(v.t + v.w, 2)} (t ± w)
+float c = smoothstep(${f(v.t - v.w, 2)}, ${f(v.t + v.w, 2)}, n);
+// blue sky where c = 0, white cloud where c = 1
+col = mix(vec3(0.3, 0.55, 0.95), vec3(1.0), c);`),
         },
         {
           title: 'Erosion / dissolve',
@@ -1126,7 +1260,16 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>Bonus: the band <i>just above</i> the threshold is the burning edge: <code>step(t, n) - step(t + 0.05, n)</code>.</p>`,
           controls: [{ name: 't', label: 'dissolve amount', min: 0, max: 1, step: 0.01, value: 0.4 }],
           shader: (v) => ({ frag: 'vec3 base = texture2D(uTex, uv).rgb;\nfloat n = fbm(uv * 5.0);\nfloat keep = step(uT, n);\nfloat edge = keep - step(uT + 0.05, n);\ncol = base * keep + vec3(1.0, 0.5, 0.1) * edge * 2.0;', uniforms: { uT: v.t }, textures: { uTex: 'photo' } }),
-          code: (v) => `float n = fbm(uv * 5.0);\nfloat keep = step(${f(v.t, 2)}, n);          // 0 = dissolved\nfloat edge = keep - step(${f(v.t + 0.05, 2)}, n);  // thin band\ncol = base * keep + orange * edge * 2.0;`,
+          code: (v) => frag([uniform('sampler2D', 'uTex', 'the picture being dissolved (a texture)'), decl('fbm')], `// the picture's colour at this pixel
+vec3 base = texture2D(uTex, uv).rgb;
+// fractal noise decides the order things disappear in
+float n = fbm(uv * 5.0);
+// 1 = keep the pixel, 0 = dissolved (noise below ${f(v.t, 2)})
+float keep = step(${f(v.t, 2)}, n);
+// 1 only in a thin band just above the threshold: the burning edge
+float edge = keep - step(${f(v.t + 0.05, 2)}, n);
+// kept picture + a bright orange glow on the edge
+col = base * keep + vec3(1.0, 0.5, 0.1) * edge * 2.0;`),
           after: '<div class="tip">💡 In engines this is the <b>alpha clip / opacity mask</b> with a noise texture and a "dissolve" parameter. In Unreal: <i>Opacity Mask</i> + a noise texture; Unity: <i>Alpha Clip Threshold</i>.</div>',
         },
         {
@@ -1135,7 +1278,13 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
 <p>Below, straight stripes get their uv pushed around by fBm. Increase the warp amount.</p>`,
           controls: [{ name: 'a', label: 'warp amount', min: 0, max: 0.5, step: 0.01, value: 0.1 }],
           shader: (v) => ({ frag: 'vec2 off = vec2(fbm(uv * 4.0), fbm(uv * 4.0 + 5.2)) - 0.5;\nvec2 q = uv + uA * off;\ncol = vec3(0.5 + 0.5 * sin(q.x * 40.0));', uniforms: { uA: v.a } }),
-          code: (v) => `vec2 off = vec2(fbm(uv * 4.0), fbm(uv * 4.0 + 5.2)) - 0.5;\nvec2 q = uv + ${f(v.a, 2)} * off;   // bent coordinates\ncol = vec3(0.5 + 0.5 * sin(q.x * 40.0)); // stripes, drawn at q`,
+          code: (v) => frag(decl('fbm'), `// two unrelated noise values (one lookup shifted by 5.2),
+// minus 0.5 so the push goes both ways
+vec2 off = vec2(fbm(uv * 4.0), fbm(uv * 4.0 + 5.2)) - 0.5;
+// bent coordinates: uv pushed by the noise × warp amount
+vec2 q = uv + ${f(v.a, 2)} * off;
+// straight stripes, but drawn at the bent position q
+col = vec3(0.5 + 0.5 * sin(q.x * 40.0));`),
           after: '<div class="note">Two fBm lookups (one shifted by 5.2) give two independent numbers → an offset <b>vector</b>. The <code>- 0.5</code> centres it so it pushes both ways.</div>',
         },
         {
@@ -1143,7 +1292,16 @@ float gridL(vec2 p){ vec2 g = abs(fract(p + 0.5) - 0.5) / fwidth(p); return 1.0 
           body: `<p>Now warp <b>noise itself</b> by noise: <code>fbm(p + k * fbm2(p))</code>. You get marble, smoke, gas giants, alien flesh. Add time inside for slow, swirly motion.</p>`,
           controls: [{ name: 'k', label: 'warp strength k', min: 0, max: 5, step: 0.1, value: 2 }],
           shader: (v) => ({ frag: 'vec2 p = uv * 3.0;\nvec2 w = vec2(fbm(p + uTime * 0.1), fbm(p + 5.2 - uTime * 0.1));\nfloat n = fbm(p + uK * w);\ncol = mix(vec3(0.1, 0.05, 0.2), vec3(1.0, 0.7, 0.4), n);\ncol = mix(col, vec3(0.2, 0.6, 0.9), w.x * w.x);', uniforms: { uK: v.k } }),
-          code: (v) => `vec2 p = uv * 3.0;\nvec2 w = vec2(fbm(p + uTime * 0.1), fbm(p + 5.2 - uTime * 0.1));\nfloat n = fbm(p + ${f(v.k, 1)} * w);   // noise of warped coords`,
+          code: (v) => frag([U_TIME, decl('fbm')], `// 3 noise cells across
+vec2 p = uv * 3.0;
+// a warp vector from two noise lookups, drifting with time
+vec2 w = vec2(fbm(p + uTime * 0.1), fbm(p + 5.2 - uTime * 0.1));
+// noise read at coordinates pushed by the warp × strength
+float n = fbm(p + ${f(v.k, 1)} * w);
+// dark purple → orange by the warped noise
+col = mix(vec3(0.1, 0.05, 0.2), vec3(1.0, 0.7, 0.4), n);
+// tint blue where the warp's x is large
+col = mix(col, vec3(0.2, 0.6, 0.9), w.x * w.x);`),
           after: '<div class="tip">💡 Same idea as UV distortion with a flow/noise texture in engines: Unreal\'s <b>Panner</b> + noise texture → add to UVs.</div>',
           quiz: { q: 'Domain warping changes…', options: ['The input coordinates before a pattern is evaluated', 'The output colour after', 'The number of octaves'], answer: 0, explain: 'You warp the domain (the coordinates), then evaluate the pattern there.' },
         },

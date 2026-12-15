@@ -379,7 +379,8 @@ ${MAIN_END}`,
         {
           title: 'Building a vector',
           body: `<p>A <b>constructor</b> builds a vector. It's the type name used like a function:</p>
-<pre class="code">vec3 c = vec3(1.0, 0.5, 0.2); // one value per slot</pre>
+<pre class="code">// a colour: red 1.0, green 0.5, blue 0.2 (one value per slot)
+vec3 c = vec3(1.0, 0.5, 0.2);</pre>
 <p>Move the sliders: each argument fills one slot, in order.</p>`,
           controls: [
             { name: 'a', label: '1st argument → .x / .r', min: 0, max: 1, step: 0.05, value: 1 },
@@ -387,27 +388,44 @@ ${MAIN_END}`,
             { name: 'c', label: '3rd argument → .z / .b', min: 0, max: 1, step: 0.05, value: 0.2 },
           ],
           shader: (x) => ({ frag: 'col = uC;', uniforms: { uC: [x.a, x.b, x.c] } }),
-          code: (x) => `vec3 c = vec3(${f(x.a, 2)}, ${f(x.b, 2)}, ${f(x.c, 2)});`,
+          code: (x) => `// build a colour from 3 floats, in order: red, green, blue
+vec3 c = vec3(${f(x.a, 2)}, ${f(x.b, 2)}, ${f(x.c, 2)});`,
         },
         {
           title: 'One value fills all',
           body: `<p>Give a constructor <b>one</b> float and it copies it into <b>every</b> slot:</p>
-<pre class="code">vec3(0.5)  ==  vec3(0.5, 0.5, 0.5)   // grey
-vec2(1.0)  ==  vec2(1.0, 1.0)</pre>
+<pre class="math">vec3(0.5)  is the same as  vec3(0.5, 0.5, 0.5)   (a grey)
+vec2(1.0)  is the same as  vec2(1.0, 1.0)</pre>
 <p>That's why <code>col = vec3(uv.x)</code> makes a grey gradient: the same value goes to red, green and blue.</p>`,
           controls: [{ name: 'g', label: 'value', min: 0, max: 1, step: 0.05, value: 0.5 }],
           shader: (x) => ({ frag: 'col = vec3(uK);', uniforms: { uK: x.g } }),
-          code: (x) => `col = vec3(${f(x.g, 2)}); // = vec3(${f(x.g, 2)}, ${f(x.g, 2)}, ${f(x.g, 2)})`,
+          code: (x) => `${FRAG_TOP}
+
+${MAIN_START}
+// one value copied into red, green and blue:
+// the same as vec3(${f(x.g, 2)}, ${f(x.g, 2)}, ${f(x.g, 2)}), a grey
+col = vec3(${f(x.g, 2)});
+${MAIN_END}`,
         },
         {
           title: 'Mixing pieces: count the slots',
           body: `<p>You can pass vectors as arguments. Their components are poured in, in order. The only rule: <b>the total must be exactly right</b>.</p>
-<pre class="code">vec3(uv, 0.0)      // 2 + 1 = 3 ✓  (uv.x, uv.y, 0.0)
-vec3(0.0, uv)      // 1 + 2 = 3 ✓  (0.0, uv.x, uv.y)
-vec4(col, 1.0)     // 3 + 1 = 4 ✓
-vec4(uv, uv)       // 2 + 2 = 4 ✓
-vec3(uv)           // 2     ✗ not enough
-vec3(uv, 0.0, 1.0) // 4     ✗ too many</pre>
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// ✓ 2 + 1 = 3 slots: (uv.x, uv.y, 0.0)
+vec3 a = vec3(uv, 0.0);
+// ✓ 1 + 2 = 3 slots: (0.0, uv.x, uv.y)
+vec3 b = vec3(0.0, uv);
+// ✓ 3 + 1 = 4 slots: the colour plus an alpha
+vec4 c = vec4(col, 1.0);
+// ✓ 2 + 2 = 4 slots: uv twice
+vec4 d = vec4(uv, uv);
+// ✗ error: only 2 values for 3 slots
+vec3 e = vec3(uv);
+// ✗ error: 2 + 1 + 1 = 4 values, too many for 3 slots
+vec3 g = vec3(uv, 0.0, 1.0);
+${MAIN_END}</pre>
 <div class="analogy">🧱 <b>Analogy:</b> LEGO. A vec3 is a 3-stud gap. Fill it with a 2-stud brick + a 1-stud brick, or three 1-studs. No gaps, no overhang.</div>`,
           shaders: [
             { spec: { frag: 'col = vec3(uv, 0.0);' }, label: '<code>vec3(uv, 0.0)</code>' },
@@ -418,7 +436,10 @@ vec3(uv, 0.0, 1.0) // 4     ✗ too many</pre>
         {
           title: 'Adding alpha: vec4(col, 1.0)',
           body: `<p>The final output <code>gl_FragColor</code> is a <b>vec4</b> (RGBA). So the last line of a fragment shader is almost always:</p>
-<pre class="code">gl_FragColor = vec4(col, 1.0);  // 3 colour + 1 alpha</pre>
+<pre class="code">// the colour you worked out: red, green, blue
+vec3 col = vec3(1.0, 0.5, 0.0);
+// the screen wants RGBA: 3 colour slots + 1 alpha (1.0 = opaque)
+gl_FragColor = vec4(col, 1.0);</pre>
 <p>Going the other way — dropping components — use a swizzle (<code>t.rgb</code>) or a constructor with <b>one bigger vector</b>, which truncates: <code>vec3(t)</code> keeps x, y, z.</p>
 <div class="tip">Unreal's <b>AppendVector</b> node and Unity's <b>Combine</b> node are constructors. Unreal's ComponentMask / Unity's Split go the other way.</div>`,
         },
@@ -495,40 +516,68 @@ vec3(uv, 0.0, 1.0) // 4     ✗ too many</pre>
         {
           title: 'Names for the slots',
           body: `<p>A vector's slots have names. There are <b>three sets</b> of names for the same slots:</p>
-<pre class="code">slot:   0   1   2   3
-xyzw:   x   y   z   w    // positions
-rgba:   r   g   b   a    // colours
-stpq:   s   t   p   q    // texture coords (rare)</pre>
+<pre class="math" data-label="Name table · not shader code">slot:   0   1   2   3
+xyzw:   x   y   z   w    (positions)
+rgba:   r   g   b   a    (colours)
+stpq:   s   t   p   q    (texture coords, rare)</pre>
 <p><code>c.r</code> and <code>c.x</code> are the <b>same</b> number. Use whichever reads better.</p>
 <div class="analogy">🪑 <b>Analogy:</b> a row of 4 seats. Each seat has a number (0–3) and two nametags (x/r, y/g, z/b, w/a).</div>`,
         },
         {
           title: 'Pick several at once',
           body: `<p>Write several letters to get a smaller (or equal) vector back. This is a <b>swizzle</b>:</p>
-<pre class="code">vec4 t = vec4(0.1, 0.2, 0.3, 0.4);
-t.xy    // vec2(0.1, 0.2)
-t.rgb   // vec3(0.1, 0.2, 0.3)
-t.a     // 0.4</pre>
+<pre class="code">// a vec4 with 4 different values to pick from
+vec4 t = vec4(0.1, 0.2, 0.3, 0.4);
+// 2 letters → a vec2: (0.1, 0.2)
+vec2 a = t.xy;
+// 3 letters → a vec3: (0.1, 0.2, 0.3)
+vec3 b = t.rgb;
+// 1 letter → a float: 0.4
+float c = t.a;</pre>
 <p>The number of letters = the size of the result. <code>texture2D(...).rgb</code> is a swizzle you'll write thousands of times.</p>`,
           quiz: { q: 'vec4 t = vec4(0.1, 0.2, 0.3, 0.4). What is <code>t.ba</code>?', options: ['vec2(0.3, 0.4)', 'vec2(0.1, 0.2)', '0.7'], answer: 0, explain: 'b = slot 2 (0.3), a = slot 3 (0.4).' },
         },
         {
           title: 'Reorder and repeat',
           body: `<p>Letters can come in <b>any order</b> and can <b>repeat</b>:</p>
-<pre class="code">c.bgr   // reversed: (c.b, c.g, c.r)
-c.rrr   // (c.r, c.r, c.r) → greyscale of red
-uv.yx   // swapped</pre>
+<pre class="code">// a colour to play with
+vec3 c = vec3(1.0, 0.5, 0.2);
+// a position to play with
+vec2 p = vec2(0.2, 0.9);
+// reversed: (c.b, c.g, c.r) = (0.2, 0.5, 1.0)
+vec3 rev = c.bgr;
+// red 3 times: (c.r, c.r, c.r) → a grey made from red
+vec3 grey = c.rrr;
+// x and y swapped: (0.9, 0.2)
+vec2 swapped = p.yx;</pre>
 <p>Pick a swizzle for the photo below:</p>`,
           controls: [{ name: 's', label: '0 rgb · 1 bgr · 2 gbr · 3 rrr · 4 ggg · 5 brg', min: 0, max: 5, step: 1, value: 1 }],
           shader: (x) => ({ frag: `vec3 c = texture2D(uTex, uv).rgb;\ncol = c.${['rgb', 'bgr', 'gbr', 'rrr', 'ggg', 'brg'][x.s]};`, textures: { uTex: 'photo' } }),
-          code: (x) => `vec3 c = texture2D(uTex, uv).rgb;\ncol = c.${['rgb', 'bgr', 'gbr', 'rrr', 'ggg', 'brg'][x.s]};\n// red   ← c.${['rgb', 'bgr', 'gbr', 'rrr', 'ggg', 'brg'][x.s][0]}\n// green ← c.${['rgb', 'bgr', 'gbr', 'rrr', 'ggg', 'brg'][x.s][1]}\n// blue  ← c.${['rgb', 'bgr', 'gbr', 'rrr', 'ggg', 'brg'][x.s][2]}`,
+          code: (x) => {
+            const s = ['rgb', 'bgr', 'gbr', 'rrr', 'ggg', 'brg'][x.s];
+            return `${FRAG_TOP}
+${uniform('sampler2D', 'uTex', 'the photo (a texture the app hands in)')}
+
+${MAIN_START}
+// read the photo at this pixel and keep red, green, blue
+vec3 c = texture2D(uTex, uv).rgb;
+// rebuild the colour with the channels re-ordered:
+// red ← c.${s[0]}, green ← c.${s[1]}, blue ← c.${s[2]}
+col = c.${s};
+${MAIN_END}`;
+          },
         },
         {
           title: 'Writing to a swizzle',
           body: `<p>You can also <b>assign</b> to some slots and leave the rest alone:</p>
-<pre class="code">vec3 col = vec3(0.0);
-col.rg = uv;      // red = uv.x, green = uv.y, blue untouched
-col.b  = 1.0;     // now blue = 1</pre>
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// red = uv.x, green = uv.y; blue is left untouched
+col.rg = uv;
+// now set only blue, to 1
+col.b = 1.0;
+${MAIN_END}</pre>
 <p>When writing, each letter may appear <b>only once</b> (<code>col.rr = …</code> is an error — which value would win?).</p>`,
           shaders: [
             { spec: { frag: 'col.rg = uv;' }, label: '<code>col.rg = uv;</code>' },
@@ -642,7 +691,7 @@ col.b  = 1.0;     // now blue = 1</pre>
         {
           title: 'Slot by slot',
           body: `<p>Maths between two vectors of the same size happens <b>per component</b> — x with x, y with y:</p>
-<pre class="code">vec2(0.2, 0.5) + vec2(0.1, 0.3) = vec2(0.3, 0.8)</pre>
+<pre class="math">vec2(0.2, 0.5) + vec2(0.1, 0.3) = vec2(0.2 + 0.1, 0.5 + 0.3) = vec2(0.3, 0.8)</pre>
 <div class="analogy">🧾 Like two shopping lists lined up: you add the apples to the apples and the pears to the pears. You never add apples to pears.</div>
 <p>Move b and follow the numbers:</p>`,
           controls: [
@@ -651,7 +700,7 @@ col.b  = 1.0;     // now blue = 1</pre>
           ],
           visual: (el, x) => {
             const a = [0.2, 0.5], b = [x.x, x.y], s = G.add(a, b);
-            el.append(h('pre.code', { html: `a     = (${n(a[0], 2)}, ${n(a[1], 2)})\nb     = (${n(b[0], 2)}, ${n(b[1], 2)})\n<b>a + b = (${n(a[0], 2)}${b[0] < 0 ? '' : '+'}${n(b[0], 2)}, ${n(a[1], 2)}${b[1] < 0 ? '' : '+'}${n(b[1], 2)}) = (${n(s[0], 2)}, ${n(s[1], 2)})</b>` }));
+            el.append(h('pre.math', { html: `a     = (${n(a[0], 2)}, ${n(a[1], 2)})\nb     = (${n(b[0], 2)}, ${n(b[1], 2)})\n<b>a + b = (${n(a[0], 2)}${b[0] < 0 ? '' : '+'}${n(b[0], 2)}, ${n(a[1], 2)}${b[1] < 0 ? '' : '+'}${n(b[1], 2)}) = (${n(s[0], 2)}, ${n(s[1], 2)})</b>` }));
           },
           shader: (x) => ({ frag: 'vec2 a = vec2(0.2, 0.5);\nvec2 s = a + uB;\ncol = vec3(0.1) + 0.1 * step(abs(uv.x - 0.5), 0.003) + 0.1 * step(abs(uv.y - 0.5), 0.003);\nvec2 q = (uv - 0.5) * 2.0;\ncol = mix(col, vec3(1.0, 0.85, 0.4), step(length(q - a), 0.04));\ncol = mix(col, vec3(0.4, 0.85, 1.0), step(length(q - uB), 0.04));\ncol = mix(col, vec3(0.5, 1.0, 0.5), step(length(q - s), 0.05));', uniforms: { uB: [x.x, x.y] } }),
           after: '<p class="small">Dots (−1..1 space): <span style="color:#ffd479">a</span>, <span style="color:#6bdfff">b</span>, <span style="color:#80ff80">a + b</span>.</p>',
@@ -659,20 +708,31 @@ col.b  = 1.0;     // now blue = 1</pre>
         {
           title: 'vec × float scales everything',
           body: `<p>When one side is a single float, it applies to <b>every</b> component:</p>
-<pre class="code">vec3(0.2, 0.4, 1.0) * 0.5 = vec3(0.1, 0.2, 0.5)
+<pre class="math">vec3(0.2, 0.4, 1.0) × 0.5 = vec3(0.1, 0.2, 0.5)
 uv + 0.5                  = vec2(uv.x + 0.5, uv.y + 0.5)</pre>
 <p>That's how <code>uv * 2.0 - 1.0</code> works on both axes at once.</p>`,
           controls: [{ name: 'k', label: 'k', min: 0, max: 3, step: 0.1, value: 2 }],
           shader: (x) => ({ frag: 'col = vec3(fract(uv * uK), 0.0);', uniforms: { uK: x.k } }),
-          code: (x) => `col = vec3(fract(uv * ${f(x.k, 1)}), 0.0);\n// uv * ${n(x.k, 1)} = vec2(uv.x * ${n(x.k, 1)}, uv.y * ${n(x.k, 1)})`,
+          code: (x) => `${FRAG_TOP}
+
+${MAIN_START}
+// uv * ${f(x.k, 1)} scales x AND y: vec2(uv.x * ${f(x.k, 1)}, uv.y * ${f(x.k, 1)});
+// fract keeps the part after the dot, so each axis repeats;
+// red = the x ramp, green = the y ramp, blue = 0
+col = vec3(fract(uv * ${f(x.k, 1)}), 0.0);
+${MAIN_END}`,
         },
         {
           title: 'vec × vec is NOT a dot product',
           body: `<p>Coming from maths class, <code>a * b</code> might look like a dot product. In GLSL it isn't — it's slot by slot, and the result is still a <b>vector</b>:</p>
-<pre class="code">vec2 a = vec2(2.0, 3.0);
+<pre class="code">// first vector
+vec2 a = vec2(2.0, 3.0);
+// second vector
 vec2 b = vec2(4.0, 0.5);
-a * b      = vec2(8.0, 1.5)   // vector!
-dot(a, b)  = 8.0 + 1.5 = 9.5  // one float</pre>
+// slot by slot: (2.0 × 4.0, 3.0 × 0.5) = (8.0, 1.5), still a vector
+vec2 m = a * b;
+// slot by slot, then added up: 8.0 + 1.5 = 9.5, one float
+float d = dot(a, b);</pre>
 <div class="note"><code>dot()</code> = multiply slot by slot <b>and then add them all up</b>. Different operation, different type.</div>
 <p>Colours use this all the time: <code>texColor * tint</code> filters each channel separately.</p>`,
           quiz: { q: '<code>vec3(1.0, 2.0, 3.0) * vec3(2.0, 0.0, 1.0)</code> = ?', options: ['vec3(2.0, 0.0, 3.0)', '5.0', 'vec3(3.0, 2.0, 4.0)'], answer: 0, explain: '1×2, 2×0, 3×1. (5.0 would be the dot product.)' },
@@ -680,17 +740,31 @@ dot(a, b)  = 8.0 + 1.5 = 9.5  // one float</pre>
         {
           title: 'Functions work per component too',
           body: `<p>Most built-ins accept vectors and apply themselves to each slot:</p>
-<pre class="code">step(0.5, uv)   // vec2(step(0.5, uv.x), step(0.5, uv.y))
-abs(uv - 0.5)   // distance from the centre lines, per axis
-fract(uv * 4.0) // repeat 4×4</pre>
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// two 0/1 values at once: step on uv.x and step on uv.y
+vec2 s = step(0.5, uv);
+// distance from the centre lines, one per axis
+vec2 d = abs(uv - 0.5);
+// repeat 4 × 4: x and y each wrap around 4 times
+vec2 r = fract(uv * 4.0);
+${MAIN_END}</pre>
 <p>Below: <code>col = vec3(step(t, uv), 0.0)</code> — red where uv.x ≥ t, green where uv.y ≥ t.</p>`,
           controls: [{ name: 't', label: 't', min: 0, max: 1, step: 0.05, value: 0.5 }],
           shader: (x) => ({ frag: 'col = vec3(step(uT, uv), 0.0);', uniforms: { uT: x.t } }),
-          code: (x) => `vec2 s = step(${f(x.t, 2)}, uv); // two 0/1 values at once\ncol = vec3(s, 0.0);`,
+          code: (x) => `${FRAG_TOP}
+
+${MAIN_START}
+// two 0/1 values at once: 1 where uv.x ≥ ${f(x.t, 2)}, 1 where uv.y ≥ ${f(x.t, 2)}
+vec2 s = step(${f(x.t, 2)}, uv);
+// red = the x test, green = the y test, blue = 0
+col = vec3(s, 0.0);
+${MAIN_END}`,
         },
         {
           title: 'Sizes must match',
-          body: `<pre class="code">vec3 + vec3   ✓        vec3 * float  ✓
+          body: `<pre class="math" data-label="Type rules · not shader code">vec3 + vec3   ✓        vec3 * float  ✓
 vec3 + vec2   ✗        float * vec2  ✓
 vec4 * vec3   ✗        vec3 * 2      ✗ (int!)</pre>
 <p>If sizes don't match, swizzle one side so they do: <code>t.rgb * c</code>, <code>c.xy + p</code>.</p>`,
@@ -786,7 +860,7 @@ vec4 * vec3   ✗        vec3 * 2      ✗ (int!)</pre>
         {
           title: 'genType: one name, many sizes',
           body: `<p>The GLSL spec writes most functions like this:</p>
-<pre class="code">genType sin(genType x)
+<pre class="math" data-label="Spec notation · not shader code">genType sin(genType x)
 genType mix(genType a, genType b, genType t)</pre>
 <p><b>genType</b> means "float, vec2, vec3 or vec4 — your choice, but the same everywhere". So <code>sin(float)</code> returns a float and <code>sin(vec3)</code> returns a vec3.</p>
 <div class="analogy">🍹 Like a juicer: put in 1 orange, get 1 glass. Put in a crate of 3, get 3 glasses. Same machine.</div>`,
@@ -794,36 +868,47 @@ genType mix(genType a, genType b, genType t)</pre>
         {
           title: 'Functions that collapse to one float',
           body: `<p>Some functions turn a vector into <b>one number</b>. Learn these — they're the usual type-error culprits:</p>
-<pre class="code">float length(genType x)            // how long
-float distance(genType a, genType b) // how far apart = length(a - b)
-float dot(genType a, genType b)     // weighted sum
-vec4  texture2D(sampler2D s, vec2 uv) // always vec4!
-vec3  cross(vec3 a, vec3 b)          // vec3 only</pre>
+<pre class="math" data-label="Spec notation · not shader code">float length(genType x)                how long
+float distance(genType a, genType b)   how far apart = length(a − b)
+float dot(genType a, genType b)        weighted sum
+vec4  texture2D(sampler2D s, vec2 uv)  always vec4!
+vec3  cross(vec3 a, vec3 b)            vec3 only</pre>
 <p>Below: <code>length(uv - 0.5)</code> — a vec2 goes in, one float (distance from the centre) comes out.</p>`,
           controls: [{ name: 'k', label: 'rings', min: 1, max: 12, step: 1, value: 6 }],
           shader: (x) => ({ frag: 'float d = length(uv - 0.5);  // vec2 in → float out\ncol = vec3(fract(d * uK));', uniforms: { uK: x.k } }),
-          code: (x) => `float d = length(uv - 0.5);\ncol = vec3(fract(d * ${f(x.k)}));`,
+          code: (x) => `${FRAG_TOP}
+
+${MAIN_START}
+// a vec2 goes in, ONE float comes out: distance to the centre
+float d = length(uv - 0.5);
+// ${f(x.k)} rings: fract restarts 0 → 1 every 1/${f(x.k)} of distance
+col = vec3(fract(d * ${f(x.k)}));
+${MAIN_END}`,
         },
         {
           title: 'Argument order matters',
           body: `<p>These three trip everyone up:</p>
-<pre class="code">step(edge, x)          // edge FIRST: 1.0 if x >= edge
-mix(a, b, t)           // t LAST: a at t=0, b at t=1
-smoothstep(e0, e1, x)  // x LAST
-clamp(x, lo, hi)       // x FIRST</pre>
+<pre class="math" data-label="Argument order · not shader code">step(edge, x)          edge FIRST: 1.0 if x ≥ edge
+mix(a, b, t)           t LAST: a at t = 0, b at t = 1
+smoothstep(e0, e1, x)  x LAST
+clamp(x, lo, hi)       x FIRST</pre>
 <p>Swap the arguments of step and see what happens:</p>`,
           controls: [{ name: 's', label: '0 = step(0.3, uv.x) · 1 = step(uv.x, 0.3)', min: 0, max: 1, step: 1, value: 0 }],
           shader: (x) => ({ frag: x.s ? 'col = vec3(step(uv.x, 0.3));' : 'col = vec3(step(0.3, uv.x));' }),
-          code: (x) => (x.s ? 'col = vec3(step(uv.x, 0.3)); // 1 where 0.3 >= uv.x → LEFT is white' : 'col = vec3(step(0.3, uv.x)); // 1 where uv.x >= 0.3 → RIGHT is white'),
+          code: (x) => `${FRAG_TOP}
+
+${MAIN_START}
+${x.s ? '// edge = uv.x, value = 0.3: 1 where 0.3 ≥ uv.x → LEFT is white\ncol = vec3(step(uv.x, 0.3));' : '// edge = 0.3, value = uv.x: 1 where uv.x ≥ 0.3 → RIGHT is white\ncol = vec3(step(0.3, uv.x));'}
+${MAIN_END}`,
         },
         {
           title: 'Mixed float/vector arguments',
           body: `<p>Several functions let some arguments be a plain float even when the others are vectors:</p>
-<pre class="code">mix(vec3 a, vec3 b, float t)     ✓
-clamp(vec3 x, float lo, float hi) ✓
-step(float edge, vec2 x)          ✓
-max(vec3 x, float y)              ✓
-mix(vec3 a, float b, float t)     ✗ a and b must match</pre>
+<pre class="math" data-label="Spec notation · not shader code">mix(vec3 a, vec3 b, float t)       ✓
+clamp(vec3 x, float lo, float hi)  ✓
+step(float edge, vec2 x)           ✓
+max(vec3 x, float y)               ✓
+mix(vec3 a, float b, float t)      ✗ a and b must match</pre>
 <div class="tip">Tool tip: in the Unity Shader Graph or Unreal, the node's pins show the same thing — inputs that accept "Vector1" (a float) next to Vector3s.</div>`,
           quiz: { q: 'What does <code>texture2D(uTex, uv)</code> return?', options: ['vec4', 'vec3', 'float', 'vec2'], answer: 0, explain: 'Always RGBA. Take .rgb for a colour, .a for alpha, .r for a single channel.' },
         },
@@ -922,7 +1007,7 @@ mix(vec3 a, float b, float t)     ✗ a and b must match</pre>
           title: 'Same language, different accent',
           body: `<p><b>GLSL</b> is used by OpenGL/WebGL (and this app). <b>HLSL</b> is used by DirectX, Unity and Unreal. They're ~90% the same — the rest is mostly <b>names</b>.</p>
 <div class="analogy">🇬🇧🇺🇸 Like British vs American English: lift/elevator, flat/apartment. Same thing, different word.</div>
-<pre class="code">// GLSL                 // HLSL
+<pre class="math" data-label="Side by side · not shader code">GLSL                    HLSL
 vec3 c = vec3(0.5);     float3 c = float3(0.5, 0.5, 0.5);
 mix(a, b, t)            lerp(a, b, t)
 fract(x)                frac(x)
@@ -930,7 +1015,7 @@ clamp(x, 0.0, 1.0)      saturate(x)</pre>`,
         },
         {
           title: 'Types',
-          body: `<pre class="code">GLSL        HLSL
+          body: `<pre class="math" data-label="Side by side · not shader code">GLSL        HLSL
 float       float  (and half = lower precision)
 vec2/3/4    float2/3/4   (half2/3/4)
 ivec2       int2
@@ -941,7 +1026,7 @@ sampler2D   Texture2D + SamplerState</pre>
         },
         {
           title: 'Functions',
-          body: `<pre class="code">GLSL                    HLSL
+          body: `<pre class="math" data-label="Side by side · not shader code">GLSL                    HLSL
 mix(a, b, t)            lerp(a, b, t)
 fract(x)                frac(x)
 clamp(x, 0.0, 1.0)      saturate(x)
@@ -956,7 +1041,7 @@ M * v                   mul(M, v)</pre>
         {
           title: 'Node graphs speak the same language',
           body: `<p>Material editors are shader code with boxes. The same operations, by node name:</p>
-<pre class="code">code         Unreal node          Unity Shader Graph
+<pre class="math" data-label="Side by side · not shader code">code         Unreal node          Unity Shader Graph
 mix          Lerp                 Lerp
 fract        Frac                 Fraction
 saturate     Saturate             Saturate

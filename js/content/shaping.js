@@ -1,14 +1,19 @@
 // Topic — Shaping functions: thinking in graphs, step, smoothstep, clamp/min/max,
 // fract/floor/mod, abs, pow, sin/cos.
-import { tf, q, BW, GRAY3, f, n, G } from './_kit.js';
+import { tf, q, BW, GRAY3, f, n, G, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
 
 // ================================================================ helpers
 const GR = { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.1 };
 
 /** Brightness strip: col = vec3(expr). Expressions may use `x` (= uv.x) or uv directly. */
 const img = (e) => ({ frag: /\bx\b/.test(e.replace(/uv\.x/g, '')) ? `float x = uv.x;\ncol = vec3(${e});` : `col = vec3(${e});` });
-/** Code shown for an expression */
-const imgCode = (e) => (/\bx\b/.test(e.replace(/uv\.x/g, '')) ? `float x = uv.x;\ncol = vec3(${e});` : `col = vec3(${e});`);
+/** Code shown for an expression (display only: full, commented snippet) */
+const imgCode = (e, say) => `${FRAG_TOP}
+
+${MAIN_START}
+${/\bx\b/.test(e.replace(/uv\.x/g, '')) ? '// x = this column\'s position: 0 at the left → 1 at the right\nfloat x = uv.x;\n' : ''}// ${say}; used as the brightness
+col = vec3(${e});
+${MAIN_END}`;
 
 /** Paints y = expr(x) as brightness AND draws its curve in orange on top. */
 const plotSpec = (expr, uniforms, defs) => ({
@@ -156,9 +161,16 @@ export default {
   blurb: 'step, smoothstep, fract, abs, pow, sin: the building blocks of every mask and gradient.',
   cheatsheet: `
 <p>A <b>shaping function</b> takes a number (often <code>uv.x</code>, a distance, or time) and bends it into a new number. Paint it as brightness to <i>see</i> its graph.</p>
-<pre class="code">float x = uv.x;
-// graph as brightness:
-col = vec3(f(x));</pre>
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// the input: 0 at the left edge → 1 at the right
+float x = uv.x;
+// shape it (swap in any shaping function here)
+float y = smoothstep(0.2, 0.8, x);
+// paint the result as brightness: you see its graph
+col = vec3(y);
+${MAIN_END}</pre>
 <ul>
 <li><code>step(e, x)</code>: 0 if x &lt; e, else 1 (edge FIRST!). <code>1.0 - step</code> flips it.</li>
 <li><code>smoothstep(a, b, x)</code>: 0 below a, 1 above b, smooth S between. 0.5 at (a+b)/2.</li>
@@ -186,18 +198,29 @@ col = vec3(f(x));</pre>
             fns: [{ f: (x) => x * x, label: 'y = x * x' }],
             opts: (v) => ({ ...GR, points: [{ x: v.x, y: v.x * v.x, label: `y = ${n(v.x * v.x, 2)}` }], vlines: [{ x: v.x, color: '#6c7289' }] }),
           },
-          code: (v) => `float x = ${f(v.x, 2)};\nfloat y = x * x;   // = ${n(v.x * v.x, 3)}`,
+          code: (v) => `// the number that goes in
+float x = ${f(v.x, 2)};
+// the machine: x times itself (here ${n(v.x * v.x, 3)})
+float y = x * x;`,
         },
         {
           title: 'From graph to picture',
           body: `<p>In a shader, every <b>column of pixels</b> has its own <code>uv.x</code>. So let <code>x = uv.x</code>, and use <code>y</code> as the <b>brightness</b>:</p>
-<pre class="code">float x = uv.x;
-col = vec3(y);   // y = f(x)</pre>
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// each column of pixels gets its own x: 0 left → 1 right
+float x = uv.x;
+// the function: here y = x * x (any shaping maths goes here)
+float y = x * x;
+// use y as the brightness
+col = vec3(y);
+${MAIN_END}</pre>
 <p>High on the graph = bright column. Low = dark column. Slide through a few functions and compare the graph with the picture.</p>`,
           controls: [{ name: 'k', label: 'function #', min: 0, max: DEMO_FNS.length - 1, step: 1, value: 1 }],
           shader: (v) => img(demoFn(v).e),
           graph: { fns: (v) => [{ f: demoFn(v).js, label: 'y = ' + demoFn(v).e }], opts: GR },
-          code: (v) => `${imgCode(demoFn(v).e)}\n// ${demoFn(v).say}`,
+          code: (v) => imgCode(demoFn(v).e, demoFn(v).say),
         },
         {
           title: 'Both at once',
@@ -206,7 +229,21 @@ col = vec3(y);   // y = f(x)</pre>
 <p class="small dim">(The demos in this app also correct the distance for the curve's slope, so steep parts don't get thin.)</p>`,
           controls: [{ name: 'k', label: 'function #', min: 0, max: DEMO_FNS.length - 1, step: 1, value: 4 }],
           shader: (v) => plotSpec(demoFn(v).e),
-          code: (v) => `float x = uv.x;\nfloat y = ${demoFn(v).e};\ncol = vec3(y);\n// orange where uv.y is within ~0.01 of y:\nfloat line = 1.0 - smoothstep(0.004, 0.014, abs(uv.y - y));\ncol = mix(col, vec3(1.0, 0.45, 0.15), line);`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// x = this column's position: 0 left → 1 right
+float x = uv.x;
+// the function we are drawing
+float y = ${demoFn(v).e};
+// paint y as brightness
+col = vec3(y);
+// is this pixel's height (uv.y) within ~0.01 of y?
+// 1 on the curve, 0 away from it
+float line = 1.0 - smoothstep(0.004, 0.014, abs(uv.y - y));
+// blend orange on top where the line is
+col = mix(col, vec3(1.0, 0.45, 0.15), line);
+${MAIN_END}`,
           size: 260,
         },
         {
@@ -220,7 +257,16 @@ col = vec3(y);   // y = f(x)</pre>
           ],
           shader: (v) => plotSpec('x * uA + uB', { uA: v.a, uB: v.b }),
           graph: { fns: (v) => [{ f: (x) => x * v.a + v.b }], opts: { xmin: 0, xmax: 1, ymin: -1, ymax: 2, hlines: [{ y: 1, color: '#3ddc97' }, { y: 0, color: '#3ddc97' }] } },
-          code: (v) => `float y = x * ${f(v.a, 2)} + ${f(v.b, 2)};\n// left edge  y = ${n(v.b, 2)}\n// right edge y = ${n(v.a + v.b, 2)}\ncol = vec3(y); // screen shows only 0..1`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// x = this column's position: 0 left → 1 right
+float x = uv.x;
+// a straight line: y = ${n(v.b, 2)} at the left edge, ${n(v.a + v.b, 2)} at the right
+float y = x * ${f(v.a, 2)} + ${f(v.b, 2)};
+// the screen shows only 0..1: below → black, above → white
+col = vec3(y);
+${MAIN_END}`,
         },
         {
           title: 'Why this matters',
@@ -228,7 +274,16 @@ col = vec3(y);   // y = f(x)</pre>
 <p>The rest of this topic is a toolbox of shaping functions: <code>step</code>, <code>smoothstep</code>, <code>clamp</code>, <code>fract</code>, <code>abs</code>, <code>pow</code>, <code>sin</code>. For each one, learn its <b>graph</b> — then you can predict the picture.</p>
 <div class="tip">🎛️ In Shader Graph / Unreal, these are the Step, Smoothstep, Clamp, Fraction (Frac), Absolute, Power and Sine nodes. Same graphs, same pictures.</div>`,
           shader: { frag: 'float d = length(uv - 0.5);\ncol = vec3(1.0 - smoothstep(0.25, 0.3, d)) * vec3(1.0, 0.6, 0.2);' },
-          code: 'float d = length(uv - 0.5);          // a number: distance\nfloat m = 1.0 - smoothstep(0.25, 0.3, d); // shaped into a mask\ncol = m * vec3(1.0, 0.6, 0.2);',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// a number: this pixel's distance to the centre
+float d = length(uv - 0.5);
+// shaped into a mask: 1 inside radius 0.25, soft edge, 0 past 0.3
+float m = 1.0 - smoothstep(0.25, 0.3, d);
+// used: the mask cuts out an orange disc
+col = m * vec3(1.0, 0.6, 0.2);
+${MAIN_END}`,
           quiz: { q: 'A graph is high on the left and low on the right. The brightness picture is…', options: ['Bright on the left, dark on the right', 'Dark on the left, bright on the right', 'Bright at the top, dark at the bottom'], answer: 0, explain: 'x runs left→right, and the height y becomes brightness. High on the left = bright on the left.' },
         },
       ],
@@ -325,7 +380,12 @@ col = vec3(y);   // y = f(x)</pre>
 <p>Every pixel compares its own <code>uv.x</code> with the edge. Left side fails → stays black. Right side passes → white.</p>`,
           controls: [{ name: 'e', label: 'edge', min: 0, max: 1, step: 0.01, value: 0.4 }],
           shader: (v) => ({ frag: 'if (uv.x >= uE) col = vec3(1.0);', uniforms: { uE: v.e } }),
-          code: (v) => `if (uv.x >= ${f(v.e, 2)}) col = vec3(1.0);`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// right of the edge? paint white (otherwise it stays black)
+if (uv.x >= ${f(v.e, 2)}) col = vec3(1.0);
+${MAIN_END}`,
         },
         {
           title: 'step() does the same in one call',
@@ -336,7 +396,12 @@ col = vec3(y);   // y = f(x)</pre>
           controls: [{ name: 'e', label: 'edge', min: 0, max: 1, step: 0.01, value: 0.4 }],
           shader: (v) => plotSpec('step(uE, x)', { uE: v.e }),
           graph: { fns: (v) => [{ f: (x) => G.step(v.e, x), label: 'step(edge, x)' }], opts: (v) => ({ ...GR, vlines: [{ x: v.e, color: '#ff7ab2', label: 'edge' }] }) },
-          code: (v) => `col = vec3(step(${f(v.e, 2)}, uv.x));\n// uv.x < ${n(v.e, 2)} → 0.0   uv.x ≥ ${n(v.e, 2)} → 1.0`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// 0.0 where uv.x < ${n(v.e, 2)} (black), 1.0 where uv.x ≥ ${n(v.e, 2)} (white)
+col = vec3(step(${f(v.e, 2)}, uv.x));
+${MAIN_END}`,
         },
         {
           title: 'The argument-order trap',
@@ -349,7 +414,16 @@ col = vec3(y);   // y = f(x)</pre>
             { spec: (v) => ({ frag: 'col = vec3(step(uE, uv.x));', uniforms: { uE: v.e } }), label: 'step(e, uv.x)' },
             { spec: (v) => ({ frag: 'col = vec3(step(uv.x, uE));', uniforms: { uE: v.e } }), label: 'step(uv.x, e)' },
           ],
-          code: (v) => `step(${f(v.e, 2)}, uv.x) // "uv.x ≥ ${n(v.e, 2)}?" → right white\nstep(uv.x, ${f(v.e, 2)}) // "${n(v.e, 2)} ≥ uv.x?" → left white`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// "is uv.x ≥ ${n(v.e, 2)}?" → 1 on the right (left picture)
+float right = step(${f(v.e, 2)}, uv.x);
+// "is ${n(v.e, 2)} ≥ uv.x?" → 1 on the LEFT (right picture)
+float left = step(uv.x, ${f(v.e, 2)});
+// show one of them as brightness
+col = vec3(right);
+${MAIN_END}`,
           quiz: { q: 'What does <code>step(0.7, 0.2)</code> return?', options: ['1.0', '0.0', '0.7'], answer: 1, explain: 'Is 0.2 ≥ 0.7? No → 0.0. The second argument is tested against the first.' },
         },
         {
@@ -361,22 +435,48 @@ col = vec3(y);   // y = f(x)</pre>
             { spec: (v) => ({ frag: 'col = vec3(step(uE, uv.y));', uniforms: { uE: v.e } }), label: 'm = step(e, uv.y)' },
             { spec: (v) => ({ frag: 'col = vec3(1.0 - step(uE, uv.y));', uniforms: { uE: v.e } }), label: '1.0 − m' },
           ],
-          code: (v) => `float m = step(${f(v.e, 2)}, uv.y); // top white\ncol = vec3(1.0 - m);           // bottom white`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// 1 where uv.y ≥ ${n(v.e, 2)}: the top is white
+float m = step(${f(v.e, 2)}, uv.y);
+// invert (0 ↔ 1): now the bottom is white
+col = vec3(1.0 - m);
+${MAIN_END}`,
         },
         {
           title: 'Two steps make a band',
           body: `<p>Want white only <b>between</b> a and b? Two ways:</p>
-<pre class="code">// subtract: "after a" minus "after b"
-step(a, x) - step(b, x)
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// the input: 0 left → 1 right
+float x = uv.x;
+// where the band starts
+float a = 0.3;
+// where the band ends
+float b = 0.65;
+// subtract: "after a" minus "after b"
+float band1 = step(a, x) - step(b, x);
 // multiply: "after a" AND "before b"
-step(a, x) * step(x, b)</pre>
+float band2 = step(a, x) * step(x, b);
+// both give the same band; show one
+col = vec3(band1);
+${MAIN_END}</pre>
 <p>Multiplying masks is the shader version of <b>AND</b>: both must be 1.</p>`,
           controls: [
             { name: 'a', label: 'a', min: 0, max: 1, step: 0.01, value: 0.3 },
             { name: 'b', label: 'b', min: 0, max: 1, step: 0.01, value: 0.65 },
           ],
           shader: (v) => plotSpec('step(uA, x) - step(uB, x)', { uA: v.a, uB: v.b }),
-          code: (v) => `float band = step(${f(v.a, 2)}, uv.x) - step(${f(v.b, 2)}, uv.x);\ncol = vec3(band);${v.a > v.b ? '\n// a > b: the result goes NEGATIVE (shows black)!' : ''}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// 1 right of ${n(v.a, 2)}, minus 1 right of ${n(v.b, 2)} → 1 only between them${v.a > v.b ? '\n// (a > b here: the result goes NEGATIVE, shown as black!)' : ''}
+float band = step(${f(v.a, 2)}, uv.x) - step(${f(v.b, 2)}, uv.x);
+// show the band as brightness
+col = vec3(band);
+${MAIN_END}`,
         },
         {
           title: 'Why not just use if?',
@@ -385,7 +485,14 @@ step(a, x) * step(x, b)</pre>
 <p>Below: <code>step(vec2(0.5), uv)</code> gives a vec2 of two masks; we show them as red and green.</p>
 <div class="tip">Modern GPUs handle simple ifs fine, but the "masks are numbers" mindset is what makes node graphs (Step → Multiply → Lerp) click.</div>`,
           shader: { frag: 'vec2 m = step(vec2(0.5), uv);\ncol = vec3(m, 0.0);' },
-          code: 'vec2 m = step(vec2(0.5), uv); // (x ≥ 0.5?, y ≥ 0.5?)\ncol = vec3(m, 0.0); // red = right, green = top, yellow = both',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// two tests at once: (is uv.x ≥ 0.5?, is uv.y ≥ 0.5?)
+vec2 m = step(vec2(0.5), uv);
+// red = right half, green = top half, yellow = both
+col = vec3(m, 0.0);
+${MAIN_END}`,
           quiz: { q: 'What does <code>col = vec3(step(0.5, uv.y));</code> look like?', options: ['Top half white, bottom black', 'Bottom half white, top black', 'Left half white'], answer: 0, explain: 'uv.y grows upward. Where uv.y ≥ 0.5 (top half), step gives 1.' },
         },
       ],

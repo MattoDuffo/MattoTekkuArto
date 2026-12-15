@@ -3,12 +3,64 @@
 // fresnel, noise, textures, vertex displacement, blending) combined into the
 // effects you actually ship. Each concept = one recipe, built up one ingredient
 // per slide, then games that test the ingredients and the assembly.
-import { tf, q, distinct, f, n, G } from './_kit.js';
+import { tf, q, distinct, f, n, G, FRAG_TOP, MAIN_START, MAIN_END, uniform, varying, decl } from './_kit.js';
 import { LIQUID_CONCEPTS } from './liquid.js';
 
 // ---------------------------------------------------------------- shared bits
 const CAM = { yaw: 0.5, pitch: 0.3, dist: 3.0 };
 const VIEW = 'vec3 V = normalize(uCamPos - P);   // pixel → camera';
+
+// ---------------------------------------------------------------- snippet context
+// Lesson snippets must stand alone (see "Code snippets" in README.md). These build the
+// declarations around a commented body. The shader specs and game prompts above/below
+// never use them: they keep their bare strings.
+const TOP_HEAD = '// ── at the top of the fragment shader ──';
+const MAIN_HEAD = '// ── inside main() ──';
+const COL0 = '// the colour this pixel will show; starts black\nvec3 col = vec3(0.0);';
+const TIME = uniform('float', 'uTime', 'seconds since the app started (set by the app)');
+const CAMPOS = uniform('vec3', 'uCamPos', 'where the camera is in the world (set by the app)');
+const VNORM = varying('vec3', 'vNormal', 'which way the surface faces here (sent by the vertex shader)');
+const VWORLD = varying('vec3', 'vWorld', 'this pixel\'s position in the 3D world (sent by the vertex shader)');
+const N_LINE = '// the surface normal, made length 1 again\n// (blending between vertices shortens it)\nvec3 N = normalize(vNormal);';
+const P_LINE = '// short name for this pixel\'s world position\nvec3 P = vWorld;';
+const ALPHA0 = '// how opaque this pixel is: 1 = solid, 0 = invisible\nfloat alpha = 1.0;';
+const END_ALPHA = '// send the colour and the opacity to the screen\ngl_FragColor = vec4(col, alpha);';
+const V_LINE = '// direction from this pixel towards the camera\nvec3 V = normalize(uCamPos - P);';
+const TEX = (name, what) => uniform('sampler2D', name, what);
+const uses = (src, word) => new RegExp(`\\b${word}\\b`).test(src.replace(/\/\/.*$/gm, ''));
+
+/** A stand-alone fragment snippet: declares exactly what `body` (and `defs`) use.
+ *  uni = extra commented uniform lines, fns = app helpers for decl(), defs = commented own helpers. */
+function frag(body, { uni = [], fns = [], defs = [] } = {}) {
+  const src = body + '\n' + defs.join('\n');
+  const uv = uses(src, 'uv'), N = uses(src, 'N'), P = uses(src, 'P'), alpha = uses(src, 'alpha');
+  const top = [uv ? FRAG_TOP : TOP_HEAD];
+  if (N) top.push(VNORM);
+  if (P) top.push(VWORLD);
+  if (uses(src, 'uCamPos')) top.push(CAMPOS);
+  if (uses(src, 'uTime')) top.push(TIME);
+  top.push(...uni);
+  const helpers = [fns.length ? decl(...fns) : '', ...defs].filter(Boolean);
+  const start = [uv ? MAIN_START : `${MAIN_HEAD}\n${COL0}`];
+  if (N) start.push(N_LINE);
+  if (P) start.push(P_LINE);
+  if (alpha) start.push(ALPHA0);
+  return [top.join('\n'), ...helpers, `${start.join('\n')}\n${body}\n${alpha ? END_ALPHA : MAIN_END}`].join('\n\n');
+}
+
+/** A stand-alone vertex snippet: mesh attributes in, gl_Position out. */
+function vert(body, { uni = [], fns = [] } = {}) {
+  const top = ['// ── at the top of the vertex shader ──', '// this vertex\'s position, straight from the mesh\nattribute vec3 aPos;'];
+  if (uses(body, 'normal')) top.push('// which way the mesh faces at this vertex\nattribute vec3 aNormal;');
+  if (uses(body, 'uv')) top.push('// this vertex\'s texture coordinate (0..1 across the mesh)\nattribute vec2 aUv;');
+  top.push('// matrices set by the app:\nuniform mat4 uModel;   // object → world\nuniform mat4 uView;    // world → camera\nuniform mat4 uProj;    // camera → screen');
+  if (uses(body, 'uTime')) top.push(TIME);
+  top.push(...uni);
+  const start = [MAIN_HEAD, '// start from the mesh\'s own position (we move it below)\nvec3 pos = aPos;'];
+  if (uses(body, 'normal')) start.push('// short name for the vertex normal\nvec3 normal = aNormal;');
+  if (uses(body, 'uv')) start.push('// short name for the texture coordinate\nvec2 uv = aUv;');
+  return [top.join('\n'), ...(fns.length ? [decl(...fns)] : []), `${start.join('\n')}\n${body}\n// place the moved vertex in the world, then on screen\ngl_Position = uProj * uView * uModel * vec4(pos, 1.0);`].join('\n\n');
+}
 
 /** A "recipe card": list of steps, the current one highlighted, later ones faded. */
 const recipe = (title, steps, active = -1) => `<div class="note"><b>🧪 Recipe: ${title}</b><ol style="margin:6px 0 0 0;padding-left:20px">${steps
@@ -37,6 +89,19 @@ float edge = keep - step(${f(p.amount, 2)} + ${f(p.width, 2)}, n);  // thin band
 vec3 base = texture2D(uTex, uv).rgb;
 col = mix(base, vec3(1.0, 0.55, 0.1), edge);    // band → orange
 alpha = keep;                                    // holes → transparent`;
+/** Lesson display of the glow step (disCode stays bare: games show it). */
+const disLesson = (p) => frag(`// the noise "landscape" height at this pixel (×4 = blob size)
+float n = fbm(uv * 4.0);
+// 1 = still visible (noise above the amount), 0 = hole
+float keep = step(${f(p.amount, 2)}, n);
+// 1 only in a thin band just above the amount: the rim
+float edge = keep - step(${f(p.amount, 2)} + ${f(p.width, 2)}, n);
+// the photo's colour at this pixel
+vec3 base = texture2D(uTex, uv).rgb;
+// photo where edge = 0, orange where edge = 1
+col = mix(base, vec3(1.0, 0.55, 0.1), edge);
+// holes become fully transparent
+alpha = keep;`, { fns: ['fbm'], uni: [TEX('uTex', 'the photo (a texture set by the app)')] });
 // Animated, soft version (local variable shadows the uniform name on purpose)
 const DIS_SOFT = `float amount = 0.5 + 0.42 * sin(uTime * uSpeed);
 float n = fbm(uv * 4.0);
@@ -68,7 +133,11 @@ const dissolve = {
 <p>The <b>scale</b> zooms the landscape: bigger number = more, smaller blobs.</p>`,
       controls: [{ name: 's', label: 'noise scale', min: 1, max: 12, step: 0.5, value: 4 }],
       shader: (v) => ({ frag: 'float n = fbm(uv * uScale);\ncol = vec3(n);', uniforms: { uScale: v.s } }),
-      code: (v) => `float n = fbm(uv * ${f(v.s, 1)});\ncol = vec3(n);   // just look at the noise`,
+      code: (v) => frag(`// a smooth random grey (about 0..1) for this pixel;
+// a bigger number zooms out → more, smaller blobs
+float n = fbm(uv * ${f(v.s, 1)});
+// just look at the noise: show it as a grey
+col = vec3(n);`, { fns: ['fbm'] }),
       after: recipe('Dissolve', DIS_STEPS, 0),
     },
     {
@@ -81,7 +150,14 @@ const dissolve = {
         { spec: (v) => ({ frag: 'float n = fbm(uv * 4.0);\ncol = n < uAmount ? vec3(0.1, 0.25, 0.7) : vec3(n);', uniforms: { uAmount: v.a } }), caption: 'noise + water' },
         { spec: (v) => ({ frag: 'float n = fbm(uv * 4.0);\ncol = texture2D(uTex, uv).rgb;\nalpha = step(uAmount, n);', uniforms: { uAmount: v.a }, textures: { uTex: 'photo' }, blend: 'alpha' }), caption: 'photo, alpha = keep' },
       ],
-      code: (v) => `float n = fbm(uv * 4.0);\nfloat keep = step(${f(v.a, 2)}, n);  // 1 above water, 0 below\ncol = texture2D(uTex, uv).rgb;\nalpha = keep;`,
+      code: (v) => frag(`// the noise "landscape" height at this pixel
+float n = fbm(uv * 4.0);
+// water level ${f(v.a, 2)}: 1 above the water (keep), 0 below (hole)
+float keep = step(${f(v.a, 2)}, n);
+// the photo's colour at this pixel
+col = texture2D(uTex, uv).rgb;
+// holes become fully transparent
+alpha = keep;`, { fns: ['fbm'], uni: [TEX('uTex', 'the photo (a texture set by the app)')] }),
       after: recipe('Dissolve', DIS_STEPS, 1),
       quiz: { q: 'Amount = 0.0. How much of the photo is visible?', options: ['All of it — no noise value is below 0', 'None of it', 'Exactly half'], answer: 0, explain: 'step(0.0, n) is 1 for every n ≥ 0. Raising the amount towards 1 floods more and more until nothing is left.' },
     },
@@ -89,10 +165,11 @@ const dissolve = {
       title: 'Ingredient 3: the edge band',
       body: `<p>A burn needs a <b>glowing rim</b> around each hole. Where is that rim? On the <b>shoreline</b>: land that is <i>just</i> above the water.</p>
 <p>"Just above" = between <code>amount</code> and <code>amount + width</code>. Two thresholds, subtracted:</p>
-<pre class="code">step(a, n) - step(a + w, n)
-// n below a       → 0 - 0 = 0
-// n between       → 1 - 0 = 1  ← the band
-// n above a + w   → 1 - 1 = 0</pre>
+<pre class="math">edge = step(a, n) − step(a + w, n)
+
+n below a       → 0 − 0 = 0
+n between       → 1 − 0 = 1   ← the band
+n above a + w   → 1 − 1 = 0</pre>
 <p>The graph shows this as a function of the noise value n. The image shows the band in white.</p>`,
       controls: [
         { name: 'a', label: 'amount', min: 0.2, max: 0.8, step: 0.01, value: 0.45 },
@@ -100,7 +177,13 @@ const dissolve = {
       ],
       shader: (v) => ({ frag: 'float n = fbm(uv * 4.0);\nfloat edge = step(uAmount, n) - step(uAmount + uWidth, n);\ncol = vec3(edge);', uniforms: { uAmount: v.a, uWidth: v.w } }),
       graph: { fns: (v) => [{ f: (x) => G.step(v.a, x) - G.step(v.a + v.w, x), label: 'edge(n)' }], opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.2 } },
-      code: (v) => `float edge = step(${f(v.a, 2)}, n) - step(${f(v.a, 2)} + ${f(v.w, 2)}, n);\ncol = vec3(edge);`,
+      code: (v) => frag(`// the noise "landscape" height at this pixel
+float n = fbm(uv * 4.0);
+// "above the water" minus "above water + width":
+// 1 only on the shoreline band, 0 everywhere else
+float edge = step(${f(v.a, 2)}, n) - step(${f(v.a, 2)} + ${f(v.w, 2)}, n);
+// show the band in white
+col = vec3(edge);`, { fns: ['fbm'] }),
       after: recipe('Dissolve', DIS_STEPS, 2),
     },
     {
@@ -112,7 +195,7 @@ const dissolve = {
         { name: 'w', label: 'edge width', min: 0.01, max: 0.25, step: 0.01, value: 0.06 },
       ],
       shader: (v) => disSpec({ amount: v.a, width: v.w }),
-      code: (v) => disCode({ amount: v.a, width: v.w }),
+      code: (v) => disLesson({ amount: v.a, width: v.w }),
       after: recipe('Dissolve', DIS_STEPS, 3) + '<div class="tip">🎮 Unity Shader Graph: plug <code>keep</code> logic into <b>Alpha Clip Threshold</b>. Unreal: <b>Opacity Mask</b> (Masked blend mode) and the glow into <b>Emissive</b>. In raw HLSL/GLSL: <code>clip(n - amount)</code> / <code>if (n &lt; amount) discard;</code>.</div>',
     },
     {
@@ -126,7 +209,22 @@ const dissolve = {
         { name: 's', label: 'speed', min: 0.2, max: 3, step: 0.1, value: 0.9 },
       ],
       shader: (v) => ({ frag: DIS_SOFT, uniforms: { uSpeed: v.s, uWidth: v.w }, textures: { uTex: 'photo' }, blend: 'alpha' }),
-      code: (v) => `float amount = 0.5 + 0.42 * sin(uTime * ${f(v.s, 1)});\nfloat n = fbm(uv * 4.0);\nfloat keep = step(amount, n);\nfloat edge = keep * (1.0 - smoothstep(amount, amount + ${f(v.w, 2)}, n));\ncol = mix(base, vec3(1.0, 0.55, 0.1) * 1.6, edge);\nalpha = keep;`,
+      code: (v) => frag(`// the water level swings between 0.08 and 0.92 over time
+float amount = 0.5 + 0.42 * sin(uTime * ${f(v.s, 1)});
+// the noise "landscape" height at this pixel
+float n = fbm(uv * 4.0);
+// 1 = still visible, 0 = hole
+float keep = step(amount, n);
+// soft glow: 1 right at the hole's border, fading to 0
+// by amount + width (and 0 inside the holes)
+float edge = keep * (1.0 - smoothstep(amount, amount + ${f(v.w, 2)}, n));
+// the photo's colour at this pixel
+vec3 base = texture2D(uTex, uv).rgb;
+// photo → orange glow; × 1.6 goes above 1.0 so bloom picks it up
+col = mix(base, vec3(1.0, 0.55, 0.1) * 1.6, edge);
+// holes become fully transparent
+alpha = keep;`, { fns: ['fbm'], uni: [TEX('uTex', 'the photo (a texture set by the app)')] }),
+
       after: recipe('Dissolve', DIS_STEPS, 4),
       quiz: { q: 'What happens if the edge band uses a <i>different</i> noise than the holes?', options: ['Glow appears in random places, not around the holes', 'Nothing changes', 'The holes get bigger'], answer: 0, explain: 'The band is "the shoreline of the same landscape". A different landscape has its shoreline somewhere else.' },
     },
@@ -228,6 +326,20 @@ float flick = 1.0 - ${f(p.flick ?? 0.25, 2)} * hash(vec2(floor(uTime * 12.0), 1.
 col = tint * (0.08 + rim * 1.3 + lines * ${f(p.lines ?? 0.35, 2)}) * flick;
 // drawn with ADDITIVE blending`;
 const HOLO_TINTS = [[0.25, 0.85, 1], [0.3, 1, 0.5], [1, 0.4, 0.8], [1, 0.7, 0.25]];
+const TINT = uniform('vec3', 'uTint', 'the effect\'s colour (a material setting)');
+/** Lesson display of the full hologram (holoCode stays bare: a game shows it). */
+const holoLesson = (p = {}) => frag(`${V_LINE}
+// fresnel: 0 where the surface faces you, 1 at the edges;
+// pow squeezes the glow towards the silhouette
+float rim = pow(1.0 - saturate(dot(N, V)), ${f(p.pow ?? 2.5, 1)});
+// stripes: a sawtooth of the height, cut into on/off by step,
+// sliding upwards over time
+float lines = step(0.5, fract(P.y * ${f(p.density ?? 18, 1)} - uTime * ${f(p.speed ?? 0.6, 1)}));
+// a new random dimming 12 times a second (floor makes time jump)
+float flick = 1.0 - ${f(p.flick ?? 0.25, 2)} * hash(vec2(floor(uTime * 12.0), 1.0));
+// faint base + rim + stripes, tinted, then flickered
+// (the material draws it with ADDITIVE blending)
+col = uTint * (0.08 + rim * 1.3 + lines * ${f(p.lines ?? 0.35, 2)}) * flick;`, { fns: ['saturate', 'hash'], uni: [TINT] });
 
 const hologram = {
   id: 'effects.hologram',
@@ -251,7 +363,9 @@ const hologram = {
         { spec: (v) => ({ frag: 'col = uCol * uK;', mesh: 'sphere', camera: CAM, blend: 'alpha', uniforms: { uCol: [0.25, 0.85, 1], uK: v.k } }), caption: 'opaque' },
         { spec: (v) => ({ frag: 'col = uCol * uK;', mesh: 'sphere', camera: CAM, blend: 'add', uniforms: { uCol: [0.25, 0.85, 1], uK: v.k } }), caption: 'additive' },
       ],
-      code: (v) => `col = vec3(0.25, 0.85, 1.0) * ${f(v.k, 2)};\n// additive: screen = background + col`,
+      code: (v) => frag(`// cyan light, scaled by the brightness slider.
+// The material uses ADDITIVE blending: screen = background + col
+col = vec3(0.25, 0.85, 1.0) * ${f(v.k, 2)};`),
       after: recipe('Hologram', HOLO_STEPS, 0) + '<div class="tip">Unity: <code>Blend One One</code> (or Shader Graph Surface = Transparent, Blend = Additive). Unreal: Blend Mode = <b>Additive</b>.</div>',
       quiz: { q: 'In additive mode, what does a pixel with col = (0, 0, 0) look like?', options: ['Invisible — it adds zero light', 'Solid black', 'White'], answer: 0, explain: 'behind + 0 = behind. That\'s why additive effects don\'t need alpha: dark parts simply vanish.' },
     },
@@ -266,7 +380,12 @@ const hologram = {
       ],
       shader: (v) => ({ frag: 'float lines = step(0.5, fract(P.y * uDensity - uTime * uSpeed));\ncol = vec3(0.25, 0.85, 1.0) * lines * 0.6;', mesh: 'sphere', camera: CAM, blend: 'add', uniforms: { uDensity: v.k, uSpeed: v.s } }),
       graph: { fns: (v) => [{ f: (x) => G.fract(x * v.k / 4), label: 'fract(y·k)', color: '#7c6cff' }, { f: (x) => G.step(0.5, G.fract(x * v.k / 4)) * 0.9, label: 'step(0.5, …)', color: '#4fc3f7' }], opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.2 } },
-      code: (v) => `float lines = step(0.5, fract(P.y * ${f(v.k, 1)} - uTime * ${f(v.s, 1)}));\ncol = tint * lines * 0.6;`,
+      code: (v) => frag(`// fract(height × k) = a sawtooth, k teeth per unit of height;
+// − uTime × speed slides it, so the stripes crawl upwards;
+// step(0.5, …) = off for the first half of each tooth, on for the second
+float lines = step(0.5, fract(P.y * ${f(v.k, 1)} - uTime * ${f(v.s, 1)}));
+// tinted stripes (additive: the off parts add nothing)
+col = uTint * lines * 0.6;`, { uni: [TINT] }),
       after: recipe('Hologram', HOLO_STEPS, 1) + '<p class="small dim">(The graph shows a quarter of a unit of height.)</p>',
     },
     {
@@ -278,7 +397,12 @@ const hologram = {
       controls: [{ name: 'p', label: 'power p', min: 0.5, max: 8, step: 0.1, value: 2.5 }],
       shader: (v) => ({ frag: `${VIEW}\nfloat rim = pow(1.0 - saturate(dot(N, V)), uPow);\ncol = vec3(0.25, 0.85, 1.0) * rim * 1.3;`, mesh: 'sphere', camera: CAM, blend: 'add', uniforms: { uPow: v.p } }),
       graph: { fns: (v) => [{ f: (x) => Math.pow(1 - x, v.p), label: 'rim = pow(1 − dot, p)' }], opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.1 } },
-      code: (v) => `vec3 V = normalize(uCamPos - P);\nfloat rim = pow(1.0 - saturate(dot(N, V)), ${f(v.p, 1)});\ncol = tint * rim * 1.3;`,
+      code: (v) => frag(`${V_LINE}
+// dot(N, V): 1 facing the camera, 0 at the silhouette;
+// 1 − that flips it so the edges glow, pow thins the rim
+float rim = pow(1.0 - saturate(dot(N, V)), ${f(v.p, 1)});
+// tinted glow, a little above 1 so it really shines
+col = uTint * rim * 1.3;`, { fns: ['saturate'], uni: [TINT] }),
       after: recipe('Hologram', HOLO_STEPS, 2) + '<p class="small dim">Graph x-axis = dot(N, V): 0 at the silhouette, 1 facing you.</p>',
     },
     {
@@ -287,7 +411,7 @@ const hologram = {
 <p><code>1.0 − strength × random</code> dims the whole hologram by a random amount, 12 times a second. Subtle values (0.1–0.3) feel "alive"; big values feel broken.</p>`,
       controls: [{ name: 'k', label: 'flicker strength', min: 0, max: 1, step: 0.05, value: 0.3 }],
       shader: (v) => holoSpec({ flick: v.k }),
-      code: (v) => `float flick = 1.0 - ${f(v.k, 2)} * hash(vec2(floor(uTime * 12.0), 1.0));\ncol = tint * (0.08 + rim * 1.3 + lines * 0.35) * flick;`,
+      code: (v) => holoLesson({ flick: v.k }),
       after: recipe('Hologram', HOLO_STEPS, 3),
     },
     {
@@ -300,7 +424,8 @@ const hologram = {
         { name: 'l', label: 'line brightness', min: 0, max: 1, step: 0.05, value: 0.35 },
       ],
       shader: (v) => holoSpec({ mesh: ['sphere', 'torus', 'cube'][v.m], density: v.k, pow: v.p, lines: v.l }),
-      code: (v) => holoCode({ density: v.k, pow: v.p, lines: v.l }),
+      code: (v) => holoLesson({ density: v.k, pow: v.p, lines: v.l }),
+
       quiz: { q: 'Why doesn\'t the hologram need an alpha value to be see-through?', options: ['Additive blending adds light; dark parts add nothing', 'Because fresnel sets alpha automatically', 'Because the lines are cut out with discard'], answer: 0, explain: 'Additive = behind + ours. The background always survives.' },
     },
   ],
@@ -408,6 +533,19 @@ float b = fbm(uv * 5.0 + vec2(uTime * 0.08, -uTime * 0.05));
 float v = smoothstep(${f(p.lo ?? 0.3, 2)}, ${f(p.hi ?? 0.85, 2)}, a * b * 2.0);
 col = texture2D(uPal, vec2(v, 0.5)).rgb * ${f(p.boost ?? 1, 1)};`;
 
+const LAVA_AB = `// layer A: noise ×3, scrolling along y
+float a = fbm(uv * 3.0 + vec2(0.0, uTime * 0.12));
+// layer B: finer noise (×5), scrolling a different way
+float b = fbm(uv * 5.0 + vec2(uTime * 0.08, -uTime * 0.05));`;
+const PAL = TEX('uPal', 'the palette strip: dark purple (left) → white (right)');
+/** Lesson display of the full lava (lavaCode stays bare: a game shows it). */
+const lavaLesson = (p = {}) => frag(`${LAVA_AB}
+// multiply (shapes churn), × 2 back to ~0..1, then contrast:
+// below lo → 0 (crust), above hi → 1 (white-hot)
+float v = smoothstep(${f(p.lo ?? 0.3, 2)}, ${f(p.hi ?? 0.85, 2)}, a * b * 2.0);
+// use the grey value as x in the palette; boost > 1 = glow
+col = texture2D(uPal, vec2(v, 0.5)).rgb * ${f(p.boost ?? 1, 1)};`, { fns: ['fbm'], uni: [PAL] });
+
 const lava = {
   id: 'effects.lava',
   title: 'Scrolling energy & lava',
@@ -427,7 +565,11 @@ const lava = {
 <div class="tip">This is the <b>Panner</b> node in Unreal and <b>Tiling And Offset</b> (offset = time × speed) in Unity Shader Graph.</div>`,
       controls: [{ name: 's', label: 'speed', min: 0, max: 0.5, step: 0.01, value: 0.15 }],
       shader: (v) => ({ frag: 'float a = fbm(uv * 3.0 + vec2(0.0, uTime * uSpeed));\ncol = vec3(a);', uniforms: { uSpeed: v.s } }),
-      code: (v) => `float a = fbm(uv * 3.0 + vec2(0.0, uTime * ${f(v.s, 2)}));\ncol = vec3(a);   // slides DOWN`,
+      code: (v) => frag(`// noise read at a moving position: adding time to y makes
+// each pixel read from higher up → the pattern slides DOWN
+float a = fbm(uv * 3.0 + vec2(0.0, uTime * ${f(v.s, 2)}));
+// show it as a grey
+col = vec3(a);`, { fns: ['fbm'] }),
       after: recipe('Lava / energy', LAVA_STEPS, 0),
       quiz: { q: 'You want the pattern to move UP. What do you write?', options: ['uv + vec2(0.0, -uTime)', 'uv + vec2(0.0, uTime)', 'uv * uTime'], answer: 0, explain: 'Subtracting time from uv.y makes each pixel read from lower down, so features travel upwards. (uv * uTime would zoom, not scroll.)' },
     },
@@ -438,7 +580,9 @@ const lava = {
 <p>Slide from "A only" to "A × B". The <code>× 2.0</code> brings the result back to about 0..1 (two ~0.5 values multiply to ~0.25).</p>`,
       controls: [{ name: 'm', label: 'A only → A × B', min: 0, max: 1, step: 0.01, value: 1 }],
       shader: (v) => ({ frag: 'float a = fbm(uv * 3.0 + vec2(0.0, uTime * 0.12));\nfloat b = fbm(uv * 5.0 + vec2(uTime * 0.084, -uTime * 0.048));\ncol = vec3(mix(a, a * b * 2.0, uMix));', uniforms: { uMix: v.m } }),
-      code: (v) => `float a = fbm(uv * 3.0 + vec2(0.0, uTime * 0.12));\nfloat b = fbm(uv * 5.0 + vec2(uTime * 0.08, -uTime * 0.05));\ncol = vec3(mix(a, a * b * 2.0, ${f(v.m, 2)}));`,
+      code: (v) => frag(`${LAVA_AB}
+// slider: 0 = A only, 1 = A × B (× 2 brings ~0.25 back up to ~0.5)
+col = vec3(mix(a, a * b * 2.0, ${f(v.m, 2)}));`, { fns: ['fbm'] }),
       after: recipe('Lava / energy', LAVA_STEPS, 2),
     },
     {
@@ -451,7 +595,11 @@ const lava = {
       ],
       shader: (v) => ({ frag: 'float a = fbm(uv * 3.0 + vec2(0.0, uTime * 0.12));\nfloat b = fbm(uv * 5.0 + vec2(uTime * 0.084, -uTime * 0.048));\ncol = vec3(smoothstep(uLo, uHi, a * b * 2.0));', uniforms: { uLo: v.lo, uHi: v.hi } }),
       graph: { fns: (v) => [{ f: (x) => G.smoothstep(v.lo, v.hi, x), label: 'smoothstep(lo, hi, x)' }], opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.1 } },
-      code: (v) => `float v = smoothstep(${f(v.lo, 2)}, ${f(v.hi, 2)}, a * b * 2.0);\ncol = vec3(v);`,
+      code: (v) => frag(`${LAVA_AB}
+// contrast: below lo → 0 (dark crust), above hi → 1 (bright), smooth between
+float v = smoothstep(${f(v.lo, 2)}, ${f(v.hi, 2)}, a * b * 2.0);
+// show it as a grey
+col = vec3(v);`, { fns: ['fbm'] }),
       after: recipe('Lava / energy', LAVA_STEPS, 3),
     },
     {
@@ -464,7 +612,8 @@ const lava = {
         { spec: { frag: 'col = texture2D(uPal, vec2(uv.x, 0.5)).rgb;', textures: { uPal: { name: 'palette', wrap: 'clamp' } } }, caption: 'palette (x = 0 → 1)' },
         { spec: (v) => lavaSpec({ boost: v.b }), caption: 'gradient-mapped' },
       ],
-      code: (v) => lavaCode({ boost: v.b }),
+      code: (v) => lavaLesson({ boost: v.b }),
+
       after: recipe('Lava / energy', LAVA_STEPS, 4) + '<div class="tip">Unity: <b>Sample Gradient</b> node or a ramp texture. Unreal: a <b>Curve Atlas</b> or a 1-pixel-tall texture sampled with the value as U.</div>',
     },
   ],
@@ -576,6 +725,26 @@ const RAMPS = [
   { c: 'vec3(1.0 - h, h * h, h)', name: 'starts RED at h = 0 (1 − h) and ends cyan', lvl: 3 },
 ];
 
+const fireMask = (w, p) => `// 1 on the centre line, falling to 0 towards the sides
+// (bigger "wide" number = narrower)
+float side = saturate(1.0 - abs(uv.x - 0.5) * ${f(w, 1)});
+// × a fade from 1 at the bottom to 0 at the top;
+// the power sets how quickly it fades
+float mask = side * pow(saturate(1.0 - uv.y), ${f(p, 2)});`;
+const fireNoise = (s) => `// stretched noise (x × 4, y × 3) scrolling UP:
+// − time on y = each pixel reads from lower down
+float n = fbm(vec2(uv.x * 4.0, uv.y * 3.0 - uTime * ${f(s, 1)}));`;
+const fireHeat = (e) => `// mask minus noise eats the edges into tongues;
+// × 2 then saturate = a harder edge, kept in 0..1
+float heat = saturate((mask - n * ${f(e, 2)}) * 2.0);`;
+/** Lesson display of the full fire (fireCode stays bare: a game shows it). */
+const fireLesson = (p = {}) => frag(`${fireNoise(p.speed ?? 1.2)}
+${fireMask(p.wide ?? 2.2, p.pow ?? 0.7)}
+${fireHeat(p.erode ?? 1)}
+// heat → colour: red = h, green = h², blue = h³
+// (the material draws it with ADDITIVE blending)
+col = vec3(heat, heat * heat, heat * heat * heat) * 1.3;`, { fns: ['fbm', 'saturate'] });
+
 const fire = {
   id: 'effects.fire',
   title: 'Fire & flames',
@@ -599,7 +768,9 @@ const fire = {
         { name: 'p', label: 'height power', min: 0.2, max: 3, step: 0.05, value: 0.7 },
       ],
       shader: (v) => ({ frag: 'float side = saturate(1.0 - abs(uv.x - 0.5) * uWide);\nfloat mask = side * pow(saturate(1.0 - uv.y), uPow);\ncol = vec3(mask);', uniforms: { uWide: v.w, uPow: v.p } }),
-      code: (v) => `float side = saturate(1.0 - abs(uv.x - 0.5) * ${f(v.w, 1)});\nfloat mask = side * pow(saturate(1.0 - uv.y), ${f(v.p, 2)});\ncol = vec3(mask);`,
+      code: (v) => frag(`${fireMask(v.w, v.p)}
+// show the mask as a grey
+col = vec3(mask);`, { fns: ['saturate'] }),
       after: recipe('Fire', FIRE_STEPS, 0),
     },
     {
@@ -608,7 +779,9 @@ const fire = {
 <p>The noise is <b>stretched</b>: x × 4 but y × only 3, so blobs are taller than wide — like licks of flame.</p>`,
       controls: [{ name: 's', label: 'rise speed', min: 0, max: 3, step: 0.1, value: 1.2 }],
       shader: (v) => ({ frag: 'float n = fbm(vec2(uv.x * 4.0, uv.y * 3.0 - uTime * uSpeed));\ncol = vec3(n);', uniforms: { uSpeed: v.s } }),
-      code: (v) => `float n = fbm(vec2(uv.x * 4.0, uv.y * 3.0 - uTime * ${f(v.s, 1)}));\ncol = vec3(n);`,
+      code: (v) => frag(`${fireNoise(v.s)}
+// show the noise as a grey
+col = vec3(n);`, { fns: ['fbm'] }),
       after: recipe('Fire', FIRE_STEPS, 1),
     },
     {
@@ -618,7 +791,11 @@ const fire = {
 <p><code>× 2.0</code> then <code>saturate</code> = more contrast (a harder, more "cartoon" edge).</p>`,
       controls: [{ name: 'e', label: 'erode', min: 0, max: 1.5, step: 0.05, value: 1 }],
       shader: (v) => ({ frag: 'float n = fbm(vec2(uv.x * 4.0, uv.y * 3.0 - uTime * 1.2));\nfloat side = saturate(1.0 - abs(uv.x - 0.5) * 2.2);\nfloat mask = side * pow(saturate(1.0 - uv.y), 0.7);\nfloat heat = saturate((mask - n * uErode) * 2.0);\ncol = vec3(heat);', uniforms: { uErode: v.e } }),
-      code: (v) => `float heat = saturate((mask - n * ${f(v.e, 2)}) * 2.0);\ncol = vec3(heat);`,
+      code: (v) => frag(`${fireNoise(1.2)}
+${fireMask(2.2, 0.7)}
+${fireHeat(v.e)}
+// show the heat as a grey
+col = vec3(heat);`, { fns: ['fbm', 'saturate'] }),
       after: recipe('Fire', FIRE_STEPS, 2),
       quiz: { q: 'Erode = 0. What does the "fire" look like?', options: ['Just the smooth teardrop mask, no tongues', 'Nothing at all', 'Pure noise'], answer: 0, explain: 'mask − n × 0 = mask. The noise only matters once it is subtracted.' },
     },
@@ -633,7 +810,11 @@ const fire = {
         { spec: fireSpec(), caption: 'on the flame' },
       ],
       graph: { fns: [{ f: (x) => x, label: 'red = h', color: '#ff5c6c' }, { f: (x) => x * x, label: 'green = h²', color: '#3ddc97' }, { f: (x) => x * x * x, label: 'blue = h³', color: '#4fc3f7' }], opts: { xmin: 0, xmax: 1, ymin: -0.05, ymax: 1.05 } },
-      code: 'col = vec3(heat, heat * heat, heat * heat * heat) * 1.3;',
+      code: frag(`// the "heat" for this demo strip: 0 on the left → 1 on the right
+float h = uv.x;
+// red = h, green = h², blue = h³: squaring makes numbers below 1
+// smaller, so red rises first, then green, then blue
+col = vec3(h, h * h, h * h * h) * 1.3;`),
       after: recipe('Fire', FIRE_STEPS, 3),
     },
     {
@@ -650,7 +831,8 @@ const fire = {
         { spec: (v) => ({ ...fireSpec({ pow: v.p, erode: v.e, speed: v.s }), blend: 'alpha' }), caption: 'opaque' },
         { spec: (v) => fireSpec({ pow: v.p, erode: v.e, speed: v.s }), caption: 'additive' },
       ],
-      code: (v) => fireCode({ pow: v.p, erode: v.e, speed: v.s }),
+      code: (v) => fireLesson({ pow: v.p, erode: v.e, speed: v.s }),
+
       after: recipe('Fire', FIRE_STEPS, 4),
     },
   ],
@@ -769,6 +951,38 @@ float pulse = pow(0.5 + 0.5 * sin(P.y * 4.0 - uTime * 3.0), ${f(p.sharp ?? 8, 1)
 col = tint * (rim * 1.3 + hex * (${f(p.hex ?? 0.12, 2)} + pulse * 0.9));`;
 const SHIELD_TINTS = [[0.3, 0.6, 1], [0.3, 1, 0.6], [1, 0.45, 0.2], [0.8, 0.4, 1]];
 
+/** HEX_DEFS with a comment on every line, for snippets. */
+const HEX_SHOWN = `// distance to the nearest hexagon border:
+// 0 on a border, 0.5 at a cell centre
+float hexEdge(vec2 p) {
+  // one tile of the hex grid: 1 wide, √3 tall
+  vec2 r = vec2(1.0, 1.7320508);
+  // half a tile
+  vec2 hr = r * 0.5;
+  // position relative to the nearest centre of grid 1
+  vec2 a = mod(p, r) - hr;
+  // … and of grid 2, shifted by half a tile
+  vec2 b = mod(p - hr, r) - hr;
+  // keep the closer centre; abs folds it into one corner
+  vec2 g = abs(dot(a, a) < dot(b, b) ? a : b);
+  // hexagon distance from that centre, flipped: 0 on the border
+  return 0.5 - max(dot(g, normalize(r)), g.x);
+}`;
+const shieldRim = (p) => `${V_LINE}
+// fresnel: 0 facing you, 1 at the edges; pow thins the rim
+float rim = pow(1.0 - saturate(dot(N, V)), ${f(p, 1)});`;
+const shieldPulse = (k) => `// a sine wave travelling up the sphere, moved into 0..1;
+// pow keeps only the crests → thin bright bands
+float pulse = pow(0.5 + 0.5 * sin(P.y * 4.0 - uTime * 3.0), ${f(k, 1)});`;
+/** Lesson display of the full shield (shieldCode stays bare: a game shows it). */
+const shieldLesson = (p = {}) => frag(`${shieldRim(p.pow ?? 3)}
+// 1 on the hexagon borders (the mesh uv, 24 × 12 cells), 0 inside
+float hex = 1.0 - smoothstep(0.0, 0.06, hexEdge(uv * vec2(24.0, 12.0)));
+${shieldPulse(p.sharp ?? 8)}
+// rim + hex lines (always a little visible, brighter under a pulse)
+// (the material draws it with ADDITIVE blending)
+col = uTint * (rim * 1.3 + hex * (${f(p.hex ?? 0.12, 2)} + pulse * 0.9));`, { fns: ['saturate'], defs: [HEX_SHOWN], uni: [TINT] });
+
 const shield = {
   id: 'effects.shield',
   title: 'Force field / shield',
@@ -784,13 +998,18 @@ const shield = {
     {
       title: 'Fresnel: the shell',
       body: `<p>Why do edges of a bubble look brighter? At the silhouette your eye looks through the shell at a <b>grazing angle</b> — through <i>more</i> shield material. Fresnel fakes exactly that.</p>
-<pre class="code">rim = pow(1.0 - dot(N, V), p)
-// centre: dot = 1   → rim = 0
-// edge:   dot = 0   → rim = 1
-// halfway dot = 0.5 → rim = 0.5^p</pre>`,
+<pre class="math">rim = (1 − N·V)^p
+
+centre:   N·V = 1   → rim = 0
+edge:     N·V = 0   → rim = 1
+halfway:  N·V = 0.5 → rim = 0.5^p</pre>`,
       controls: [{ name: 'p', label: 'power p', min: 0.5, max: 8, step: 0.1, value: 3 }],
       shader: (v) => ({ frag: `${VIEW}\nfloat rim = pow(1.0 - saturate(dot(N, V)), uPow);\ncol = vec3(0.3, 0.6, 1.0) * rim * 1.3;`, mesh: 'sphere', camera: CAM, blend: 'add', uniforms: { uPow: v.p } }),
-      code: (v) => `float rim = pow(1.0 - saturate(dot(N, V)), ${f(v.p, 1)});\n// at dot = 0.5: rim = ${n(Math.pow(0.5, v.p), 3)}`,
+      code: (v) => frag(`${shieldRim(v.p)}
+// blue glow, a little above 1 so it shines
+col = vec3(0.3, 0.6, 1.0) * rim * 1.3;`, { fns: ['saturate'] }),
+      mathLabel: '✏️ Worked numbers · not shader code',
+      math: (v) => `halfway (N·V = 0.5):  rim = 0.5^${n(v.p)} = ${n(Math.pow(0.5, v.p), 3)}`,
       after: recipe('Shield', SHIELD_STEPS, 0),
     },
     {
@@ -802,7 +1021,12 @@ const shield = {
         { name: 'w', label: 'line width', min: 0.01, max: 0.2, step: 0.01, value: 0.05 },
       ],
       shader: (v) => ({ frag: 'float d = hexEdge(uv * uScale);\ncol = vec3(0.3, 0.6, 1.0) * (1.0 - smoothstep(0.0, uW, d));', defs: HEX_DEFS, uniforms: { uScale: v.s, uW: v.w } }),
-      code: (v) => `float d = hexEdge(uv * ${f(v.s, 1)});   // 0 on borders\nfloat hex = 1.0 - smoothstep(0.0, ${f(v.w, 2)}, d);\ncol = tint * hex;`,
+      code: (v) => frag(`// distance to the nearest border; × ${f(v.s, 1)} = cells across
+float d = hexEdge(uv * ${f(v.s, 1)});
+// 1 within the line width of a border, fading to 0 further in
+float hex = 1.0 - smoothstep(0.0, ${f(v.w, 2)}, d);
+// tinted lines
+col = uTint * hex;`, { defs: [HEX_SHOWN], uni: [TINT] }),
       after: recipe('Shield', SHIELD_STEPS, 1) + '<p class="small dim">How hexEdge works: hexagons tile like two offset rectangular grids. Find your position in both grids, keep the closer centre, measure the hexagon distance from it. You can treat it as a black box: "distance to the hex border".</p>',
     },
     {
@@ -812,7 +1036,9 @@ const shield = {
       controls: [{ name: 'k', label: 'sharpness (power)', min: 1, max: 40, step: 1, value: 8 }],
       shader: (v) => ({ frag: 'float pulse = pow(0.5 + 0.5 * sin(P.y * 4.0 - uTime * 3.0), uSharp);\ncol = vec3(0.3, 0.6, 1.0) * pulse;', mesh: 'sphere', camera: CAM, blend: 'add', uniforms: { uSharp: v.k } }),
       graph: { fns: (v) => [{ f: (x) => 0.5 + 0.5 * Math.sin(x * 4), label: '0.5 + 0.5·sin', color: '#6c7289' }, { f: (x) => Math.pow(0.5 + 0.5 * Math.sin(x * 4), v.k), label: 'pow(…, sharp)' }], opts: { xmin: -1, xmax: 1, ymin: -0.1, ymax: 1.1 } },
-      code: (v) => `float pulse = pow(0.5 + 0.5 * sin(P.y * 4.0 - uTime * 3.0), ${f(v.k, 1)});`,
+      code: (v) => frag(`${shieldPulse(v.k)}
+// tinted bands
+col = uTint * pulse;`, { uni: [TINT] }),
       after: recipe('Shield', SHIELD_STEPS, 2),
     },
     {
@@ -824,7 +1050,8 @@ const shield = {
         { name: 'k', label: 'pulse sharpness', min: 1, max: 40, step: 1, value: 8 },
       ],
       shader: (v) => shieldSpec({ pow: v.p, hex: v.h, sharp: v.k }),
-      code: (v) => shieldCode({ pow: v.p, hex: v.h, sharp: v.k }),
+      code: (v) => shieldLesson({ pow: v.p, hex: v.h, sharp: v.k }),
+
       after: recipe('Shield', SHIELD_STEPS, 3) + '<div class="tip">Real shields also glow where they <b>cut into the ground or walls</b>: compare the scene depth behind the pixel with the pixel\'s own depth; when they are close, add glow. Unreal: <b>DepthFade</b>. Unity: <b>Scene Depth</b> node minus fragment depth.</div>',
       quiz: { q: 'You want the pulse bands to be thinner. What do you change?', options: ['Increase the pow sharpness', 'Increase the rim power', 'Decrease uTime'], answer: 0, explain: 'A higher power keeps only the very top of each sine crest.' },
     },
@@ -962,6 +1189,17 @@ c += step(0.75, 1.0 - dot(N, V)) * step(0.3, ndl) * 0.4;  // rim
 // outline: hull ${n(p.out ?? 0.08)} bigger, drawn black behind`;
 const TOON_STEPS = ['<b>Lambert</b> — <code>N·L</code> as usual', '<b>Quantise</b> — <code>floor()</code> the light into a few flat bands', '<b>Colours</b> — mix shadow/lit colours (or a ramp texture)', '<b>Rim light</b> — a hard bright edge on the lit side', '<b>Outline</b> — the inverted hull: a bigger black copy behind'];
 
+const toonLight = (a) => `// direction towards the light: an angle around the screen,
+// tilted towards us (z = 0.8)
+vec3 L = normalize(vec3(cos(${f(a, 2)}), sin(${f(a, 2)}), 0.8));
+// Lambert: 1 facing the light, 0 at 90° or more (max cuts negatives)
+float ndl = max(dot(N, L), 0.0);`;
+const toonBand = (k) => `// floor(ndl × k) = whole steps 0..k−1, ÷ (k − 1) = back to 0..1;
+// min() catches the lone value k at exactly ndl = 1
+float band = min(floor(ndl * ${f(k)}) / ${f(k - 1)}, 1.0);`;
+const TOON_MIX = `// mix a cool shadow colour and a warm lit colour by the band
+vec3 c = mix(${TOON_SHADOW}, ${TOON_LIT}, band);`;
+
 const toon = {
   id: 'effects.toon',
   title: 'Toon shading & outlines',
@@ -981,13 +1219,15 @@ const toon = {
 <p>Move the light around. This smooth gradient is what we're about to <b>chop into steps</b>.</p>`,
       controls: [{ name: 'a', label: 'light angle', min: 0, max: 6.28, step: 0.01, value: 2.2 }],
       shader: (v) => ({ frag: 'vec3 Nn = ballN(uv);\nfloat r = ballR(uv);\nvec3 L = normalize(vec3(cos(uAng), sin(uAng), 0.8));\nfloat ndl = max(dot(Nn, L), 0.0);\ncol = mix(vec3(0.85, 0.85, 0.8), vec3(ndl), step(r, 1.0));', defs: TOON_DEFS, uniforms: { uAng: v.a } }),
-      code: (v) => `vec3 L = normalize(vec3(cos(${f(v.a, 2)}), sin(${f(v.a, 2)}), 0.8));\nfloat ndl = max(dot(N, L), 0.0);\ncol = vec3(ndl);`,
+      code: (v) => frag(`${toonLight(v.a)}
+// show it as a grey
+col = vec3(ndl);`),
       after: recipe('Toon', TOON_STEPS, 0),
     },
     {
       title: 'Bands with floor()',
       body: `<p><code>floor(ndl × k)</code> turns the smooth 0..1 into whole numbers 0, 1, …, k−1 (and k only at exactly 1). Dividing by <code>k − 1</code> brings them back to 0..1.</p>
-<pre class="code">k = 3:  ndl 0.00–0.33 → 0   (shadow)
+<pre class="math">k = 3:  ndl 0.00–0.33 → 0   (shadow)
         ndl 0.33–0.66 → 0.5 (mid)
         ndl 0.66–1.00 → 1   (lit)</pre>
 <p>The graph is the <b>staircase</b> that replaces the smooth ramp.</p>`,
@@ -997,7 +1237,10 @@ const toon = {
       ],
       shader: (v) => ({ frag: 'vec3 Nn = ballN(uv);\nfloat r = ballR(uv);\nvec3 L = normalize(vec3(cos(uAng), sin(uAng), 0.8));\nfloat ndl = max(dot(Nn, L), 0.0);\nfloat band = min(floor(ndl * uBands) / (uBands - 1.0), 1.0);\ncol = mix(vec3(0.85, 0.85, 0.8), vec3(band), step(r, 1.0));', defs: TOON_DEFS, uniforms: { uAng: v.a, uBands: v.k } }),
       graph: { fns: (v) => [{ f: (x) => x, label: 'ndl', color: '#6c7289' }, { f: (x) => Math.min(Math.floor(x * v.k) / (v.k - 1), 1), label: 'band' }], opts: { xmin: 0, xmax: 1, ymin: -0.05, ymax: 1.1 } },
-      code: (v) => `float band = min(floor(ndl * ${f(v.k)}) / ${f(v.k - 1)}, 1.0);\ncol = vec3(band);`,
+      code: (v) => frag(`${toonLight(v.a)}
+${toonBand(v.k)}
+// show the flat bands as greys
+col = vec3(band);`),
       after: recipe('Toon', TOON_STEPS, 1),
       quiz: { q: 'k = 3 and ndl = 0.7. What is band?', options: ['0.5', '1.0', '0.7'], answer: 1, explain: 'floor(0.7 × 3) = floor(2.1) = 2. 2 / (3 − 1) = 1.0 → fully lit band.' },
     },
@@ -1010,7 +1253,14 @@ const toon = {
         { spec: (v) => ({ ...toonSpec({ ang: v.a, rim: false, out: 0 }) }), caption: 'mix(shadow, lit, band)' },
         { spec: (v) => ({ frag: toonFrag('float band = ndl;   // the ramp does the banding', { rim: false, out: 0, ramp: true }), defs: TOON_DEFS, textures: { uRamp: { name: 'toonramp', filter: 'nearest', wrap: 'clamp' } }, uniforms: { uAng: v.a } }), caption: 'ramp texture' },
       ],
-      code: 'vec3 c = mix(vec3(0.16, 0.12, 0.35), vec3(1.0, 0.62, 0.4), band);\n// or:  vec3 c = texture2D(uRamp, vec2(ndl, 0.5)).rgb;',
+      code: (v) => frag(`${toonLight(v.a)}
+${toonBand(3)}
+// left: ${TOON_MIX.slice(3)}
+// right (alternative): read a strip the artist painted with
+// hard colour bands, using ndl as the x position
+vec3 cRamp = texture2D(uRamp, vec2(ndl, 0.5)).rgb;
+// show the left version (use cRamp for the right one)
+col = c;`, { uni: [TEX('uRamp', 'a painted ramp strip: shadow colours left, lit colours right')] }),
       after: recipe('Toon', TOON_STEPS, 2) + '<div class="tip">Shadow colours are usually <b>not</b> black: a saturated, cooler hue looks far more "illustrated". Genshin/Zelda-style toon shaders are mostly about choosing these ramps.</div>',
     },
     {
@@ -1019,7 +1269,15 @@ const toon = {
 <p>(On our fake sphere the view direction is (0, 0, 1), so <code>dot(N, V)</code> is just <code>N.z</code>.)</p>`,
       controls: [{ name: 't', label: 'rim threshold t', min: 0.4, max: 1, step: 0.01, value: 0.75 }],
       shader: (v) => ({ frag: TOON_FRAG_U, defs: TOON_DEFS, uniforms: { uAng: 2.2, uBands: 3, uRimT: v.t, uOut: 0 } }),
-      code: (v) => `c += step(${f(v.t, 2)}, 1.0 - dot(N, V)) * step(0.3, ndl) * 0.4;`,
+      code: (v) => frag(`${toonLight(2.2)}
+${toonBand(3)}
+${TOON_MIX}
+${V_LINE}
+// hard rim: 1 only where 1 − N·V passes the threshold (near the edge);
+// × step(0.3, ndl) keeps it on the lit side; 0.4 = how bright
+c += step(${f(v.t, 2)}, 1.0 - dot(N, V)) * step(0.3, ndl) * 0.4;
+// output the shaded colour
+col = c;`),
       after: recipe('Toon', TOON_STEPS, 3),
     },
     {
@@ -1031,8 +1289,12 @@ const toon = {
 <p>Here we fake the bigger copy in 2D. Move the width:</p>`,
       controls: [{ name: 'w', label: 'outline width', min: 0, max: 0.2, step: 0.005, value: 0.08 }],
       shader: (v) => toonSpec({ out: v.w }),
-      code: (v) => `// outline pass (2nd draw of the same mesh)\n// vertex:\npos += normal * ${f(v.w, 3)};\n// render state: Cull Front\n// fragment:\ncol = vec3(0.0);`,
-      after: recipe('Toon', TOON_STEPS, 4) + '<div class="tip">Unity: a second <code>Pass { Cull Front … }</code> in the shader. Other options: a <b>post-process</b> outline that finds edges in the depth/normal buffers (great for whole scenes), or a cheap fresnel-based outline (uneven thickness).</div>',
+      code: (v) => vert(`// OUTLINE PASS: the same mesh drawn a second time, with FRONT faces
+// culled (a render-state setting on the material, not GLSL).
+// Push every vertex out along its normal → a slightly bigger copy
+pos += normal * ${f(v.w, 3)};`),
+      after: `<p class="small">The outline pass's fragment shader just paints flat black:</p><pre class="code">${frag('// flat black "ink" for the whole hull\ncol = vec3(0.0);')}</pre>` + recipe('Toon', TOON_STEPS, 4) +
+ '<div class="tip">Unity: a second <code>Pass { Cull Front … }</code> in the shader. Other options: a <b>post-process</b> outline that finds edges in the depth/normal buffers (great for whole scenes), or a cheap fresnel-based outline (uneven thickness).</div>',
       quiz: { q: 'Why cull the FRONT faces of the hull?', options: ['Otherwise the black hull would cover the whole character', 'Front faces are slower to draw', 'To make the outline thicker'], answer: 0, explain: 'The hull is bigger, so its front faces are in front of the character. Culling them leaves only the back faces, which are behind the character and only peek out at the silhouette.' },
     },
   ],

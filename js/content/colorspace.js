@@ -1,5 +1,5 @@
 // Topic — Colour spaces, gamma & HDR: why 0.5 isn't half as bright, sRGB vs linear, HDR and tonemapping.
-import { tf, q, distinct, f, v, n, nv, G, h, css } from './_kit.js';
+import { tf, q, distinct, f, v, n, nv, G, h, css, FRAG_TOP, MAIN_START, MAIN_END, uniform, varying, decl } from './_kit.js';
 
 // ================================================================ helpers
 const r3 = (x) => +(+x).toFixed(3);
@@ -68,14 +68,28 @@ export default {
   cheatsheet: `
 <p><b>sRGB / gamma</b>: screens and colour textures store values <i>encoded</i> ≈ <code>pow(linear, 1/2.2)</code>. sRGB 0.5 is only ≈ <b>22%</b> of white's light.</p>
 <p><b>Linear workflow</b>: decode inputs → do all lighting & blending in linear → encode at the very end.</p>
-<pre class="code">vec3 lin  = pow(srgb, vec3(2.2));       // decode (GPU does it for sRGB textures)
-vec3 srgb = pow(lin, vec3(1.0 / 2.2));  // encode (GPU does it for sRGB render targets)</pre>
+<pre class="code">${uniform('vec3', 'uPicked', 'a colour as stored: sRGB-encoded (e.g. from a colour picker)')}
+
+// ── inside main() ──
+// decode sRGB → linear light (the GPU does this for sRGB textures)
+vec3 lin = pow(uPicked, vec3(2.2));
+// encode linear → sRGB for the screen (sRGB render targets do this)
+vec3 srgb = pow(lin, vec3(1.0 / 2.2));</pre>
 <p><b>sRGB textures</b>: albedo, UI, photos, colour ramps. <b>Linear (sRGB off)</b>: normal maps, roughness, metallic, masks, height, flow maps, noise used as data.</p>
 <p><b>HDR</b>: light values above 1.0 are normal. Store them in float buffers. Clipping each channel at 1 shifts hues toward white/yellow.</p>
-<pre class="code">vec3 c = hdr * exp2(exposureStops);   // exposure
-c = c / (1.0 + c);                    // Reinhard tonemap (1 → 0.5, never reaches 1)
-// or ACES: (x*(2.51x+0.03)) / (x*(2.43x+0.59)+0.14)
-col = pow(c, vec3(1.0 / 2.2));        // encode for the screen</pre>
+<pre class="code">${FRAG_TOP}
+${uniform('sampler2D', 'uHdr', 'the HDR scene: a float texture, values can be far above 1')}
+${uniform('float', 'uStops', 'exposure in stops: +1 = twice the light')}
+
+${MAIN_START}
+// read this pixel's HDR light and apply the exposure
+vec3 c = texture2D(uHdr, uv).rgb * exp2(uStops);
+// Reinhard tonemap: 1 → 0.5, and it never quite reaches 1
+c = c / (1.0 + c);
+// encode for the screen
+col = pow(c, vec3(1.0 / 2.2));
+${MAIN_END}</pre>
+<pre class="math" data-label="ACES curve (Narkowicz fit) · maths">ACES(x) = x·(2.51x + 0.03) ÷ (x·(2.43x + 0.59) + 0.14)</pre>
 <p>Order: <b>HDR lighting → exposure → (bloom) → tonemap → gamma encode → screen</b>.</p>`,
   concepts: [
     // ================================================================== 1. GAMMA
@@ -102,19 +116,24 @@ col = pow(c, vec3(1.0 / 2.2));        // encode for the screen</pre>
           controls: [{ name: 'lv', label: 'levels stored', min: 4, max: 64, step: 1, value: 16 }],
           shader: (vv) => ({ frag: `float target = uv.x; // the ramp we want to see\nif (uv.y > 0.5) {\n  float lin = pow(target, 2.2);            // store LINEAR light\n  lin = floor(lin * uLv + 0.5) / uLv;     // quantize\n  col = vec3(pow(lin, 1.0 / 2.2));\n} else {\n  col = vec3(floor(target * uLv + 0.5) / uLv); // store ENCODED value\n}\nif (abs(uv.y - 0.5) < 0.006) col = vec3(0.08);`, uniforms: { uLv: vv.lv } }),
           size: 260,
-          code: (vv) => `// top:    stored as linear, ${vv.lv} levels → chunky darks\n// bottom: stored gamma-encoded, ${vv.lv} levels → even steps`,
+          mathLabel: 'Reading the demo · not shader code',
+          math: (vv) => `top:    stored as linear light, ${vv.lv} levels → chunky darks\nbottom: stored gamma-encoded,   ${vv.lv} levels → even steps`,
           after: '<div class="note">Gamma encoding spends more of the precious levels on darks, where your eyes need them. That\'s the real reason it exists. (Historically CRT screens also happened to have a similar curve.)</div>',
         },
         {
           title: 'The sRGB curve',
           body: `<p>The standard encoding is called <b>sRGB</b>. It's very close to a simple power curve with <b>γ (gamma) ≈ 2.2</b>:</p>
-<pre class="code">float encoded = pow(linear, 1.0 / 2.2); // linear → sRGB
-float linear  = pow(encoded, 2.2);      // sRGB → linear</pre>
+<pre class="math">encoded = linear ^ (1 ÷ 2.2)     linear → sRGB
+linear  = encoded ^ 2.2          sRGB → linear</pre>
 <p>Slide a linear light amount and see what number gets stored:</p>`,
           controls: [{ name: 'x', label: 'linear light', min: 0, max: 1, step: 0.01, value: 0.5 }],
           graph: { fns: [{ f: (x) => enc(x), label: 'encode: pow(x, 1/2.2)' }, { f: (x) => dec(x), label: 'decode: pow(x, 2.2)' }, { f: (x) => x, color: '#444', dash: [4, 4] }], opts: (vv) => ({ xmin: 0, xmax: 1, ymin: -0.02, ymax: 1.02, points: [{ x: vv.x, y: enc(vv.x), label: enc(vv.x).toFixed(2) }] }) },
           visual: (el, vv) => swatchRow([[`linear ${vv.x.toFixed(2)}<br>stored ${enc(vv.x).toFixed(2)}`, [enc(vv.x), enc(vv.x), enc(vv.x)]]])(el),
-          code: (vv) => `float lin = ${f(vv.x, 2)};\nfloat srgb = pow(lin, 1.0 / 2.2); // = ${enc(vv.x).toFixed(3)}`,
+          code: (vv) => `// ── inside main() ──
+// a linear light amount (the slider)
+float lin = ${f(vv.x, 2)};
+// encode linear → sRGB: the number that gets stored (= ${enc(vv.x).toFixed(3)})
+float srgb = pow(lin, 1.0 / 2.2);`,
           after: '<div class="tip">💡 Handy mental shortcut: pretend γ = 2. Then encode = <code>sqrt</code>, decode = square. sRGB 0.5 → 0.25 linear (true value: 0.22).</div>',
         },
         {
@@ -122,12 +141,22 @@ float linear  = pow(encoded, 2.2);      // sRGB → linear</pre>
           body: `<p><b>Encoded (sRGB):</b> your monitor, colour pickers, hex codes like #808080, PNGs/JPGs of colour art, photos.</p>
 <p><b>Linear:</b> light physics — lighting, adding lights, blending, blurring, fog.</p>
 <p>So a correct shader works like a translator:</p>
-<pre class="code">// 1. decode inputs (colour textures, picked colours)
-vec3 albedo = pow(texSrgb, vec3(2.2));
-// 2. all the maths in linear
-vec3 lit = albedo * lightCol * max(dot(N, L), 0.0);
+<pre class="code">${FRAG_TOP}
+${uniform('sampler2D', 'uAlbedoTex', 'the colour texture (stored sRGB-encoded)')}
+${uniform('vec3', 'uLightCol', "the light's colour (linear)")}
+${uniform('vec3', 'uLightDir', 'direction towards the light (length 1)')}
+${varying('vec3', 'vNormal', 'the surface normal, from the vertex shader')}
+
+${MAIN_START}
+// 1. decode inputs: sRGB texture value → linear
+vec3 albedo = pow(texture2D(uAlbedoTex, uv).rgb, vec3(2.2));
+// the surface's facing direction, made length 1 again
+vec3 N = normalize(vNormal);
+// 2. all the maths in linear (here: simple Lambert lighting)
+vec3 lit = albedo * uLightCol * max(dot(N, uLightDir), 0.0);
 // 3. encode for the screen
-col = pow(lit, vec3(1.0 / 2.2));</pre>
+col = pow(lit, vec3(1.0 / 2.2));
+${MAIN_END}</pre>
 <div class="note">Good news: GPUs can do step 1 (sRGB textures) and step 3 (sRGB render targets) in hardware, for free. You mostly need to <b>tick the right boxes</b> — next lessons.</div>`,
           quiz: { q: 'A pixel stores sRGB value 0.5. Roughly how much of white\'s light does the screen emit?', options: ['About 22%', 'Exactly 50%', 'About 73%'], answer: 0, explain: 'pow(0.5, 2.2) ≈ 0.22. "Middle grey" on screen is far less than half the light.' },
         },
@@ -245,7 +274,11 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
               h('div', { style: { width: `${lin * 100}%`, height: '100%', background: '#ffd479' } }));
             el.append(h('div.small.center', { html: `actual light: <b>${(lin * 100).toFixed(1)}%</b> of white` }), bar);
           },
-          code: (vv) => `float lin = pow(${f(vv.s, 2)}, 2.2); // = ${dec(vv.s).toFixed(3)}`,
+          code: (vv) => `// ── inside main() ──
+// the stored sRGB value (the slider)
+float srgb = ${f(vv.s, 2)};
+// decode to linear light: = ${dec(vv.s).toFixed(3)}, i.e. ${(dec(vv.s) * 100).toFixed(1)}% of white's light
+float lin = pow(srgb, 2.2);`,
           after: '<div class="note">sRGB <b>0.5 ≈ 0.218 linear</b> (22% light). And 50% light ≈ sRGB <b>0.73</b>. A photographer\'s "18% grey card" is about sRGB 0.46.</div>',
         },
         {
@@ -258,7 +291,22 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
           ],
           shader: (vv) => ({ frag: `vec3 a = hsv2rgb(vec3(uH1, 1.0, 1.0));\nvec3 b = hsv2rgb(vec3(uH2, 1.0, 1.0));\nif (uv.y > 0.5) col = mix(a, b, uv.x);\nelse col = ${ENC('mix(pow(a, vec3(2.2)), pow(b, vec3(2.2)), uv.x)')};\nif (abs(uv.y - 0.5) < 0.006) col = vec3(0.08);`, uniforms: { uH1: vv.h1, uH2: vv.h2 } }),
           size: 260,
-          code: '// top (wrong):\ncol = mix(a, b, uv.x);\n// bottom (right):\nvec3 lin = mix(pow(a, vec3(2.2)), pow(b, vec3(2.2)), uv.x);\ncol = pow(lin, vec3(1.0 / 2.2));',
+          code: `${FRAG_TOP}
+${uniform('vec3', 'uA', 'colour A, as picked (sRGB)')}
+${uniform('vec3', 'uB', 'colour B, as picked (sRGB)')}
+
+${MAIN_START}
+// top half of the square
+if (uv.y > 0.5) {
+  // wrong: mix the stored sRGB numbers directly → muddy middle
+  col = mix(uA, uB, uv.x);
+} else {
+  // right: decode both to linear light, then mix
+  vec3 lin = mix(pow(uA, vec3(2.2)), pow(uB, vec3(2.2)), uv.x);
+  // encode the result back to sRGB for the screen
+  col = pow(lin, vec3(1.0 / 2.2));
+}
+${MAIN_END}`,
           after: '<div class="tip">💡 Same problem in Photoshop: blurring or resizing in gamma space darkens edges between bright colours. Game engines in linear mode get it right automatically.</div>',
         },
         {
@@ -269,7 +317,21 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
             { spec: (vv) => ({ frag: `vec4 sm = sphereNormal(uv);\nvec3 L = normalize(vec3(cos(uA), sin(uA), 0.5));\nfloat d = max(dot(sm.xyz, L), 0.0);\ncol = vec3(0.8, 0.5, 0.3) * d;\ncol *= sm.w;`, uniforms: { uA: (vv.a * Math.PI) / 180 } }), label: '❌ no decode/encode' },
             { spec: (vv) => ({ frag: `vec4 sm = sphereNormal(uv);\nvec3 L = normalize(vec3(cos(uA), sin(uA), 0.5));\nfloat d = max(dot(sm.xyz, L), 0.0);\nvec3 alb = pow(vec3(0.8, 0.5, 0.3), vec3(2.2));\ncol = ${ENC('alb * d')};\ncol *= sm.w;`, uniforms: { uA: (vv.a * Math.PI) / 180 } }), label: '✅ linear + encode' },
           ],
-          code: '// ✅ right\nvec3 albedo = pow(albedoSrgb, vec3(2.2)); // decode\nvec3 lit = albedo * max(dot(N, L), 0.0); // linear maths\ncol = pow(lit, vec3(1.0 / 2.2));          // encode',
+          code: `${FRAG_TOP}
+${uniform('vec3', 'uAlbedo', 'the surface colour, as picked (sRGB)')}
+${uniform('vec3', 'uLightDir', 'direction towards the light (length 1)')}
+${varying('vec3', 'vNormal', 'the surface normal, from the vertex shader')}
+
+${MAIN_START}
+// ✅ decode: picked sRGB colour → linear
+vec3 albedo = pow(uAlbedo, vec3(2.2));
+// the surface's facing direction, made length 1 again
+vec3 N = normalize(vNormal);
+// lighting maths in linear (Lambert)
+vec3 lit = albedo * max(dot(N, uLightDir), 0.0);
+// ✅ encode for the screen (the ❌ sphere skips both steps)
+col = pow(lit, vec3(1.0 / 2.2));
+${MAIN_END}`,
           after: '<p>Notice the right sphere has the <b>same colour</b> where fully lit, but a softer, more natural roll into shadow.</p>',
         },
         {
@@ -386,7 +448,18 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
           controls: [{ name: 't', label: 'threshold', min: 0, max: 1, step: 0.01, value: 0.5 }],
           shader: (vv) => ({ frag: `float m = uv.x;               // the mask value stored in the texture\nif (uv.y < 0.5) m = pow(m, 2.2); // sRGB flag ON by mistake\ncol = mix(vec3(0.15, 0.1, 0.3), vec3(1.0, 0.7, 0.3), step(uT, m));\nif (abs(uv.y - 0.5) < 0.006) col = vec3(0.08);\n${RULER}`, uniforms: { uT: vv.t } }),
           size: 260,
-          code: (vv) => `float m = texture2D(uMask, uv).r;\ncol = step(${f(vv.t, 2)}, m) …\n// linear import: cut at x = ${vv.t.toFixed(2)}\n// sRGB by mistake: cut at x = ${enc(vv.t).toFixed(2)}`,
+          code: (vv) => `${FRAG_TOP}
+${uniform('sampler2D', 'uMask', 'the gradient mask (data: should be imported linear)')}
+
+${MAIN_START}
+// read the mask; if the texture is flagged sRGB,
+// the GPU decodes it first (≈ pow(m, 2.2)) — wrong for data
+float m = texture2D(uMask, uv).r;
+// mask above the threshold → orange, else dark purple
+col = mix(vec3(0.15, 0.1, 0.3), vec3(1.0, 0.7, 0.3), step(${f(vv.t, 2)}, m));
+${MAIN_END}`,
+          mathLabel: '✏️ Where the cut lands · not shader code',
+          math: (vv) => `linear import:    cut at x = ${vv.t.toFixed(2)}\nsRGB by mistake:  cut at x = ${enc(vv.t).toFixed(2)}`,
           after: '<div class="note">With the wrong flag, a threshold of 0.5 cuts at 0.73 — the effect "feels non-linear" and artists can\'t hit the values they painted.</div>',
         },
         {
@@ -508,7 +581,23 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
           body: `<p>Turn up the light intensity. The maths is happy with big numbers — but the screen clips everything above 1.0 to white, so the lit side becomes a <b>flat white blob</b> with no shape.</p>`,
           controls: [{ name: 'k', label: 'light intensity', min: 0.5, max: 8, step: 0.1, value: 3 }],
           shader: (vv) => ({ frag: `vec4 sm = sphereNormal(uv);\nfloat d = max(dot(sm.xyz, normalize(vec3(0.6, 0.6, 0.5))), 0.0);\nvec3 lin = vec3(0.8, 0.45, 0.25) * d * uK;\ncol = ${ENC('clamp(lin, 0.0, 1.0)')} * sm.w;`, uniforms: { uK: vv.k } }),
-          code: (vv) => `vec3 lin = albedo * d * ${f(vv.k, 1)};\n// brightest pixel: ${nv(G.mul([0.8, 0.45, 0.25], vv.k), 2)}\ncol = clamp(lin, 0.0, 1.0);  // what an 8-bit screen does`,
+          code: (vv) => `${FRAG_TOP}
+
+${decl('sphereNormal')}
+
+${MAIN_START}
+// fake ball: xyz = its normal, w = 1 inside the ball, 0 outside
+vec4 sm = sphereNormal(uv);
+// Lambert: how much the surface faces the light, 0..1
+float d = max(dot(sm.xyz, normalize(vec3(0.6, 0.6, 0.5))), 0.0);
+// orange × light × intensity: HDR, can go above 1
+// (brightest pixel here: ${nv(G.mul([0.8, 0.45, 0.25], vv.k), 2)})
+vec3 lin = vec3(0.8, 0.45, 0.25) * d * ${f(vv.k, 1)};
+// what an 8-bit screen does: chop everything above 1
+col = clamp(lin, 0.0, 1.0) * sm.w;
+// encode for the screen
+col = pow(col, vec3(1.0 / 2.2));
+${MAIN_END}`,
         },
         {
           title: 'Clipping shifts colours',
@@ -516,7 +605,16 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
           controls: [{ name: 'k', label: 'intensity', min: 0.5, max: 6, step: 0.1, value: 2 }],
           shader: (vv) => ({ frag: `vec3 lin = vec3(1.0, 0.5, 0.2) * uv.x * uK;\ncol = ${ENC('clamp(lin, 0.0, 1.0)')};`, uniforms: { uK: vv.k } }),
           visual: (el, vv) => swatchRow([['real light (screen can\'t show it)<br>' + nv(G.mul([1, 0.5, 0.2], vv.k), 1), '→'], ['what you see<br>' + nv(G.min(G.mul([1, 0.5, 0.2], vv.k), 1), 2), G.min(G.mul([1, 0.5, 0.2], vv.k), 1).map(enc)]])(el),
-          code: (vv) => `vec3 lin = vec3(1.0, 0.5, 0.2) * uv.x * ${f(vv.k, 1)};\ncol = clamp(lin, 0.0, 1.0);`,
+          code: (vv) => `${FRAG_TOP}
+
+${MAIN_START}
+// orange light: intensity 0 on the left → ${f(vv.k, 1)} on the right
+vec3 lin = vec3(1.0, 0.5, 0.2) * uv.x * ${f(vv.k, 1)};
+// each channel is chopped at 1 on its own → the hue drifts to yellow
+col = clamp(lin, 0.0, 1.0);
+// encode for the screen
+col = pow(col, vec3(1.0 / 2.2));
+${MAIN_END}`,
           after: '<p class="small dim">The gradient goes from intensity 0 (left) to the slider value (right).</p>',
         },
         {
@@ -633,21 +731,32 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
         {
           title: 'Exposure: the camera\'s brightness knob',
           body: `<p>Like a camera, we first choose an <b>exposure</b>: multiply all the HDR light by a number. Photographers count in <b>stops</b>: +1 stop = ×2 light, −1 stop = ×0.5.</p>
-<pre class="code">vec3 c = hdr * exp2(stops);</pre>
+<pre class="math">exposed = hdr × 2^stops</pre>
 <p>But with plain clipping you can't win: expose for the shadows and the sky burns out; expose for the sky and the ball goes black.</p>`,
           controls: [{ name: 'ev', label: 'exposure (stops)', min: -4, max: 3, step: 0.25, value: 0 }],
           shader: (vv) => scene(0, vv.ev),
           size: 260,
-          code: (vv) => `vec3 c = hdr * exp2(${f(vv.ev, 2)}); // × ${n(2 ** vv.ev, 3)}\nc = clamp(c, 0.0, 1.0);    // no tonemapping\ncol = pow(c, vec3(1.0 / 2.2));`,
+          code: (vv) => `${FRAG_TOP}
+${uniform('sampler2D', 'uHdr', 'the HDR scene: a float texture, values can be far above 1')}
+
+${MAIN_START}
+// read this pixel's light and apply the exposure (× ${n(2 ** vv.ev, 3)})
+vec3 c = texture2D(uHdr, uv).rgb * exp2(${f(vv.ev, 2)});
+// no tonemapping: just chop everything above 1
+c = clamp(c, 0.0, 1.0);
+// encode for the screen
+col = pow(c, vec3(1.0 / 2.2));
+${MAIN_END}`,
         },
         {
           title: 'Tonemapping: roll off instead of chopping',
           body: `<p>A <b>tonemapper</b> is a curve that maps 0..∞ into 0..1 <b>smoothly</b>. The simplest is <b>Reinhard</b>:</p>
-<pre class="code">c = c / (1.0 + c);</pre>
+<pre class="math">tonemapped = c ÷ (1 + c)</pre>
 <p>Small values barely change (0.1 → 0.09). 1 → 0.5. 9 → 0.9. 99 → 0.99. It <b>never quite reaches 1</b>, so bright things keep some detail.</p>`,
           controls: [{ name: 'x', label: 'HDR input', min: 0, max: 10, step: 0.1, value: 1 }],
           graph: { fns: [{ f: (x) => Math.min(1, x), label: 'clip: min(x, 1)', color: '#ff7ab2' }, { f: (x) => x / (1 + x), label: 'Reinhard: x/(1+x)', color: '#ffd479' }], opts: (vv) => ({ xmin: 0, xmax: 10, ymin: -0.02, ymax: 1.05, xstep: 2, ystep: 0.25, points: [{ x: vv.x, y: vv.x / (1 + vv.x), label: (vv.x / (1 + vv.x)).toFixed(2) }] }) },
-          code: (vv) => `float x = ${f(vv.x, 1)};\nfloat clipped  = min(x, 1.0);     // ${Math.min(1, vv.x).toFixed(3)}\nfloat reinhard = x / (1.0 + x);   // ${(vv.x / (1 + vv.x)).toFixed(3)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (vv) => `x = ${f(vv.x, 1)}\nclip:      min(x, 1)    = ${Math.min(1, vv.x).toFixed(3)}\nReinhard:  x ÷ (1 + x)  = ${f(vv.x, 1)} ÷ ${f(1 + vv.x, 1)} = ${(vv.x / (1 + vv.x)).toFixed(3)}`,
         },
         {
           title: 'Clip vs Reinhard vs ACES',
@@ -666,11 +775,29 @@ col = pow(lit, vec3(1.0 / 2.2));</pre>
         {
           title: 'The order of operations',
           body: `<p>Every modern engine's frame ends the same way:</p>
-<pre class="code">vec3 hdr = lighting();          // 1. linear HDR values
-hdr *= exp2(exposure);          // 2. exposure
-hdr += bloom;                   // 3. HDR effects (bloom...)
-vec3 ldr = tonemap(hdr);        // 4. → 0..1
-col = pow(ldr, vec3(1.0/2.2));  // 5. encode sRGB for the screen</pre>
+<pre class="code">${FRAG_TOP}
+${uniform('sampler2D', 'uHdr', 'the lit scene: linear HDR values (a float texture)')}
+${uniform('sampler2D', 'uBloom', 'the blurred glow of the bright parts')}
+${uniform('float', 'uExposure', 'exposure in stops')}
+
+// a tonemapper: squeezes 0..∞ into 0..1 (here Reinhard)
+vec3 tonemap(vec3 c) {
+  // 1 → 0.5, big values → almost 1
+  return c / (1.0 + c);
+}
+
+${MAIN_START}
+// 1. linear HDR light for this pixel (lighting already done)
+vec3 hdr = texture2D(uHdr, uv).rgb;
+// 2. exposure: × 2^stops
+hdr *= exp2(uExposure);
+// 3. HDR effects (bloom…) are added while still in HDR
+hdr += texture2D(uBloom, uv).rgb;
+// 4. tonemap → 0..1
+vec3 ldr = tonemap(hdr);
+// 5. encode sRGB for the screen
+col = pow(ldr, vec3(1.0 / 2.2));
+${MAIN_END}</pre>
 <div class="tip">💡 <b>Unity URP/HDRP</b>: Volume → <b>Tonemapping</b> (Neutral or ACES), plus Exposure (HDRP) / Post Exposure in Color Adjustments. <b>Unreal</b>: the Filmic tonemapper is always on; <b>Exposure</b> (auto exposure / eye adaptation) lives in the Post Process Volume.</div>`,
           quiz: { q: 'Where does gamma encoding happen relative to tonemapping?', options: ['After tonemapping, as the very last step', 'Before exposure', 'Before lighting'], answer: 0, explain: 'Tonemapping works on linear HDR values and outputs linear 0..1; then encode for the screen.' },
         },

@@ -123,25 +123,39 @@ ${decl('remap')}</pre>
             fns: (p) => [{ f: (t) => G.mix(p.a, p.b, t), label: 'mix(a, b, t)' }],
             opts: (p) => ({ ...GR, points: [{ x: p.t, y: G.mix(p.a, p.b, p.t), label: n(G.mix(p.a, p.b, p.t), 3) }, { x: 0, y: p.a, color: '#6bdfff', label: 'a' }, { x: 1, y: p.b, color: '#ff7ab2' }], vlines: [{ x: p.t, color: '#6c7289', label: 't' }] }),
           },
-          code: (p) => `mix(${f(p.a, 2)}, ${f(p.b, 2)}, ${f(p.t, 2)}) = ${n(G.mix(p.a, p.b, p.t), 3)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (p) => `mix(${f(p.a, 2)}, ${f(p.b, 2)}, ${f(p.t, 2)}) = ${n(G.mix(p.a, p.b, p.t), 3)}`,
         },
         {
           title: 'The formula',
           body: `<p>Two equivalent ways to write it:</p>
-<pre class="code">mix(a, b, t) = a + (b - a) * t
-             = a * (1.0 - t) + b * t</pre>
+<pre class="math">mix(a, b, t) = a + (b − a) × t
+             = a × (1 − t) + b × t</pre>
 <p>The first: "start at a, add t of the distance to b". The second: "take (1 − t) parts of a and t parts of b" — like mixing paint: t = 0.25 is 75% a + 25% b.</p>`,
           controls: [{ name: 't', label: 't', min: 0, max: 1, step: 0.01, value: 0.25 }],
-          code: (p) => `float a = 2.0, b = 6.0;\n\n// start + t × distance\na + (b - a) * t = 2 + 4 × ${n(p.t, 2)} = ${n(2 + 4 * p.t, 3)}\n\n// weighted average\na * (1 - t) + b * t = 2 × ${n(1 - p.t, 2)} + 6 × ${n(p.t, 2)} = ${n(2 * (1 - p.t) + 6 * p.t, 3)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (p) => `a = 2, b = 6, t = ${n(p.t, 2)}
+
+start + t × distance:
+a + (b − a) × t = 2 + 4 × ${n(p.t, 2)} = ${n(2 + 4 * p.t, 3)}
+
+weighted average:
+a × (1 − t) + b × t = 2 × ${n(1 - p.t, 2)} + 6 × ${n(p.t, 2)} = ${n(2 * (1 - p.t) + 6 * p.t, 3)}`,
         },
         {
           title: 'Mixing colours',
           body: `<p>mix works on <b>vectors</b> too, one channel at a time. So it blends colours:</p>
-<pre class="code">mix(red, blue, 0.25) = (0.75, 0.0, 0.25)</pre>
+<pre class="math">mix(red, blue, 0.25) = (0.75, 0.0, 0.25)</pre>
 <p>Top: the mixed colour. Bottom: the whole journey from red to blue, with your t marked.</p>`,
           controls: [{ name: 't', label: 't', min: 0, max: 1, step: 0.01, value: 0.25 }],
           shader: (p) => ({ frag: 'vec3 A = vec3(1.0, 0.0, 0.0);\nvec3 B = vec3(0.0, 0.0, 1.0);\ncol = mix(A, B, uT);\nif (uv.y < 0.25) {\n  col = mix(A, B, uv.x);\n  col = mix(col, vec3(1.0), 1.0 - smoothstep(0.004, 0.009, abs(uv.x - uT)));\n}', uniforms: { uT: p.t } }),
-          code: (p) => `col = mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), ${f(p.t, 2)});\n// = vec3(${n(1 - p.t, 2)}, 0.0, ${n(p.t, 2)})`,
+          code: (p) => `${FRAG_TOP}
+
+${MAIN_START}
+// blend red → blue; t = ${f(p.t, 2)} is how far towards blue
+col = mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), ${f(p.t, 2)});
+// each channel blends on its own: col is now vec3(${n(1 - p.t, 2)}, 0.0, ${n(p.t, 2)})
+${MAIN_END}`,
         },
         {
           title: 't can come from anywhere',
@@ -150,7 +164,22 @@ ${decl('remap')}</pre>
 <div class="note">mix with a 0/1 mask is an <b>if without if</b>: <code>mix(A, B, mask)</code> = "A where the mask is 0, B where it's 1".</div>`,
           controls: [{ name: 'k', label: 't source #', min: 0, max: 3, step: 1, value: 0 }],
           shader: (p) => ({ frag: `vec3 A = vec3(0.08, 0.12, 0.35);\nvec3 B = vec3(1.0, 0.6, 0.2);\nfloat t = ${['uv.x', 'step(0.5, uv.x)', '1.0 - smoothstep(0.25, 0.3, length(uv - 0.5))', '0.5 + 0.5 * sin(uv.y * TAU * 3.0)'][Math.round(p.k)]};\ncol = mix(A, B, t);` }),
-          code: (p) => `float t = ${['uv.x;                 // gradient', 'step(0.5, uv.x);      // hard switch', '1.0 - smoothstep(0.25, 0.3, length(uv - 0.5)); // soft circle', '0.5 + 0.5 * sin(uv.y * TAU * 3.0); // waves'][Math.round(p.k)]}\ncol = mix(A, B, t);`,
+          code: (p) => { const k = Math.round(p.k); return `${FRAG_TOP}
+${k === 3 ? `\n${decl('TAU')}\n` : ''}
+${MAIN_START}
+// colour A: dark blue, shown where t = 0
+vec3 A = vec3(0.08, 0.12, 0.35);
+// colour B: orange, shown where t = 1
+vec3 B = vec3(1.0, 0.6, 0.2);
+${[
+  '// t = left-to-right position: a smooth gradient\nfloat t = uv.x;',
+  '// t = 0 on the left half, 1 on the right half: a hard switch\nfloat t = step(0.5, uv.x);',
+  '// t = 1 inside a circle (radius 0.25) round the centre,\n// 0 outside, with a soft edge between 0.25 and 0.3\nfloat t = 1.0 - smoothstep(0.25, 0.3, length(uv - 0.5));',
+  '// t = 3 sine waves up the square, moved from −1..1 into 0..1: stripes\nfloat t = 0.5 + 0.5 * sin(uv.y * TAU * 3.0);',
+][k]}
+// A where t is 0, B where t is 1, a blend in between
+col = mix(A, B, t);
+${MAIN_END}`; },
         },
         {
           title: 't outside 0..1',
@@ -158,7 +187,8 @@ ${decl('remap')}</pre>
 <p>Sometimes that's useful (overshoot, boosting saturation). Often it's a bug: colours go below 0 or above 1. If in doubt, <code>mix(a, b, saturate(t))</code>.</p>`,
           controls: [{ name: 't', label: 't', min: -0.5, max: 1.5, step: 0.01, value: 1.3 }],
           graph: { fns: [{ f: (t) => G.mix(0.3, 0.7, t), label: 'mix(0.3, 0.7, t)' }], opts: (p) => ({ xmin: -0.5, xmax: 1.5, ymin: 0, ymax: 1.1, points: [{ x: p.t, y: G.mix(0.3, 0.7, p.t), label: n(G.mix(0.3, 0.7, p.t), 2) }], vlines: [{ x: 0, color: '#3ddc97' }, { x: 1, color: '#3ddc97' }] }) },
-          code: (p) => `mix(0.3, 0.7, ${f(p.t, 2)}) = ${n(G.mix(0.3, 0.7, p.t), 3)}${p.t > 1 ? '  // past b!' : p.t < 0 ? '  // before a!' : ''}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (p) => `mix(0.3, 0.7, ${f(p.t, 2)}) = ${n(G.mix(0.3, 0.7, p.t), 3)}${p.t > 1 ? '   ← past b!' : p.t < 0 ? '   ← before a!' : ''}`,
           after: '<div class="tip">HLSL calls it <code>lerp</code> (linear interpolation). Unreal: <b>Lerp</b> node with A, B, Alpha. Shader Graph: <b>Lerp</b> with A, B, T. All the same maths.</div>',
           quiz: { q: 'What is <code>mix(2.0, 4.0, 0.25)</code>?', options: ['2.5', '3.0', '0.5', '2.25'], answer: 0, explain: 'Start at 2, add a quarter of the distance (2): 2 + 0.5 = 2.5.' },
         },
@@ -271,11 +301,14 @@ ${decl('remap')}</pre>
 <div class="analogy">📥 <b>Analogy:</b> a download bar. The file is 200 MB, you have 50 MB. How full is the bar? 50 / 200 = 0.25. That's an inverse lerp from 0 to 200.</div>`,
           controls: [{ name: 'x', label: 'x', min: 20, max: 120, step: 1, value: 45 }],
           visual: (el, p) => rulers(el, { x: p.x, a: 20, b: 120, c: 0, d: 1 }),
-          code: (p) => `// health bar: empty at 20, full at 120\nfloat t = (${f(p.x)} - 20.0) / (120.0 - 20.0); // = ${n((p.x - 20) / 100, 3)}`,
+          code: (p) => `// health bar: empty at 20 HP, full at 120 HP.
+// How full is it at ${n(p.x)} HP? (value − empty) / (full − empty)
+float t = (${f(p.x)} - 20.0) / (120.0 - 20.0);
+// t = ${n((p.x - 20) / 100, 3)}: the bar is ${n(Math.round(p.x - 20))} % full`,
         },
         {
           title: 'The formula',
-          body: `<pre class="code">t = (x - a) / (b - a)</pre>
+          body: `<pre class="math">t = (x − a) / (b − a)</pre>
 <ul><li><code>x - a</code>: how far past the start you are</li><li><code>b - a</code>: how long the whole trip is</li><li>divide: what <b>fraction</b> of the trip that is</li></ul>
 <p>At x = a you get 0, at x = b you get 1. Drag the ends and x to see the line.</p>`,
           controls: [
@@ -287,7 +320,9 @@ ${decl('remap')}</pre>
             fns: (p) => [{ f: (x) => (x - p.a) / (p.b - p.a || 1e-6), label: 't = (x − a)/(b − a)' }],
             opts: (p) => ({ xmin: 0, xmax: 1, ymin: -0.5, ymax: 1.5, hlines: [{ y: 0, color: '#3ddc97' }, { y: 1, color: '#3ddc97' }], vlines: [{ x: p.a, color: '#6bdfff', label: 'a' }, { x: p.b, color: '#ff7ab2', label: 'b' }], points: [{ x: p.x, y: (p.x - p.a) / (p.b - p.a || 1e-6), label: 't=' + n((p.x - p.a) / (p.b - p.a || 1e-6), 2) }] }),
           },
-          code: (p) => `t = (${f(p.x, 2)} - ${f(p.a, 2)}) / (${f(p.b, 2)} - ${f(p.a, 2)})\n  = ${n(p.x - p.a, 2)} / ${n(p.b - p.a, 2)} = ${n((p.x - p.a) / (p.b - p.a || 1e-6), 3)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (p) => `t = (${f(p.x, 2)} − ${f(p.a, 2)}) / (${f(p.b, 2)} − ${f(p.a, 2)})
+  = ${n(p.x - p.a, 2)} / ${n(p.b - p.a, 2)} = ${n((p.x - p.a) / (p.b - p.a || 1e-6), 3)}`,
         },
         {
           title: 'In a shader: a ramp anywhere',
@@ -298,14 +333,31 @@ ${decl('remap')}</pre>
             { name: 'b', label: 'b', min: 0, max: 1, step: 0.01, value: 0.6 },
           ],
           shader: (p) => plotSpec('(x - uA) / (uB - uA)', { uA: p.a, uB: p.b }),
-          code: (p) => `float t = (uv.x - ${f(p.a, 2)}) / (${f(p.b, 2)} - ${f(p.a, 2)});\ncol = vec3(saturate(t));`,
+          code: (p) => `${FRAG_TOP}
+
+${decl('saturate')}
+
+${MAIN_START}
+// where is this pixel between x = ${f(p.a, 2)} (a) and x = ${f(p.b, 2)} (b)?
+// 0 at a, 1 at b; below 0 / above 1 outside that range
+float t = (uv.x - ${f(p.a, 2)}) / (${f(p.b, 2)} - ${f(p.a, 2)});
+// clamp t to 0..1 and show it as grey
+col = vec3(saturate(t));
+${MAIN_END}`,
         },
         {
           title: 'smoothstep is an inverse lerp!',
-          body: `<p>Look back at smoothstep's first line:</p>
-<pre class="code">t = (x - e0) / (e1 - e0);
-t = clamp(t, 0.0, 1.0);</pre>
-<p>That's a saturated inverse lerp. smoothstep then only adds the S-curve. So:</p>
+          body: `<p>Look back at what smoothstep does inside (written out by hand here, because GLSL won't let you redefine the built-in one):</p>
+<pre class="code">// smoothstep(e0, e1, x), written out by hand
+float smoothstepByHand(float e0, float e1, float x) {
+  // inverse lerp: how far x is from edge e0 to edge e1
+  float t = (x - e0) / (e1 - e0);
+  // clamp to 0..1 (before e0 → 0, after e1 → 1)
+  t = clamp(t, 0.0, 1.0);
+  // bend the straight 0..1 ramp into an S-curve
+  return t * t * (3.0 - 2.0 * t);
+}</pre>
+<p>The first two lines are a saturated inverse lerp. smoothstep then only adds the S-curve. So:</p>
 <ul><li>want a <b>linear</b> fade between two values → inverse lerp + saturate</li><li>want a <b>soft-eased</b> fade → smoothstep</li></ul>`,
           graph: { fns: [{ f: (x) => G.saturate((x - 0.2) / 0.6), label: 'saturate(invLerp)', color: '#6bdfff' }, { f: (x) => G.smoothstep(0.2, 0.8, x), label: 'smoothstep' }], opts: GR },
         },
@@ -317,7 +369,18 @@ t = clamp(t, 0.0, 1.0);</pre>
             { name: 'b', label: 'far', min: 0, max: 0.7, step: 0.01, value: 0.45 },
           ],
           shader: (p) => ({ frag: 'float d = length(uv - 0.5);\nfloat t = saturate((d - uA) / (uB - uA));\ncol = mix(vec3(1.0, 0.6, 0.2), vec3(0.08, 0.12, 0.35), t);', uniforms: { uA: p.a, uB: p.b } }),
-          code: (p) => `float d = length(uv - 0.5);\nfloat t = saturate((d - ${f(p.a, 2)}) / (${f(p.b, 2)} - ${f(p.a, 2)}));\ncol = mix(orange, navy, t); // orange near, navy far`,
+          code: (p) => `${FRAG_TOP}
+
+${decl('saturate')}
+
+${MAIN_START}
+// distance from this pixel to the centre of the square
+float d = length(uv - 0.5);
+// inverse lerp on the distance: 0 at "near" (${f(p.a, 2)}), 1 at "far" (${f(p.b, 2)}), clamped
+float t = saturate((d - ${f(p.a, 2)}) / (${f(p.b, 2)} - ${f(p.a, 2)}));
+// orange near the centre, fading to navy further out
+col = mix(vec3(1.0, 0.6, 0.2), vec3(0.08, 0.12, 0.35), t);
+${MAIN_END}`,
           quiz: { q: 'a = 10, b = 30, x = 25. What is the inverse lerp t?', options: ['0.75', '0.25', '0.83', '2.5'], answer: 0, explain: '(25 − 10) / (30 − 10) = 15 / 20 = 0.75.' },
         },
       ],
@@ -410,15 +473,20 @@ t = clamp(t, 0.0, 1.0);</pre>
 <p>Below: the blue ruler is −1..1 (like a sin wave), the pink one 0..1 (like a colour).</p>`,
           controls: [{ name: 'x', label: 'x', min: -1, max: 1, step: 0.01, value: 0.4 }],
           visual: (el, p) => rulers(el, { x: p.x, a: -1, b: 1, c: 0, d: 1 }),
-          code: (p) => `// -1..1 → 0..1\nfloat y = ${f(p.x, 2)} * 0.5 + 0.5; // = ${n(p.x * 0.5 + 0.5, 3)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (p) => `−1..1 → 0..1:  y = x × 0.5 + 0.5
+  = ${f(p.x, 2)} × 0.5 + 0.5 = ${n(p.x * 0.5 + 0.5, 3)}`,
         },
         {
           title: 'Remap = inverse lerp, then lerp',
           body: `<p>Two steps you already know:</p>
-<pre class="code">// 1. where in the input range?
-float t = (x - inMin) / (inMax - inMin);
-// 2. same spot in the output range
-float y = mix(outMin, outMax, t);</pre>
+<pre class="code">// move x from the range inMin..inMax to outMin..outMax
+float remapByHand(float x, float inMin, float inMax, float outMin, float outMax) {
+  // 1. where in the input range? (inverse lerp → t, 0..1)
+  float t = (x - inMin) / (inMax - inMin);
+  // 2. go to the same spot in the output range (lerp)
+  return mix(outMin, outMax, t);
+}</pre>
 <p>This app (like many shader libraries) has <code>remap(x, inMin, inMax, outMin, outMax)</code> built in.</p>`,
           controls: [
             { name: 'x', label: 'x', min: 0, max: 100, step: 1, value: 30 },
@@ -426,22 +494,31 @@ float y = mix(outMin, outMax, t);</pre>
             { name: 'd', label: 'outMax', min: -1, max: 1, step: 0.05, value: 0.8 },
           ],
           visual: (el, p) => rulers(el, { x: p.x, a: 0, b: 100, c: p.c, d: p.d }),
-          code: (p) => `float t = (${f(p.x)} - 0.0) / (100.0 - 0.0);  // ${n(p.x / 100, 3)}\nfloat y = mix(${f(p.c, 2)}, ${f(p.d, 2)}, t);   // ${n(G.mix(p.c, p.d, p.x / 100), 3)}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (p) => `1. t = (${n(p.x)} − 0) / (100 − 0) = ${n(p.x / 100, 3)}
+2. y = mix(${f(p.c, 2)}, ${f(p.d, 2)}, ${n(p.x / 100, 3)}) = ${n(G.mix(p.c, p.d, p.x / 100), 3)}`,
           after: '<div class="tip">Unity Shader Graph: <b>Remap</b> node (In Min Max, Out Min Max). Unreal: <b>RemapValueRange</b>, or Inverse Lerp + Lerp. Houdini: <code>fit()</code>.</div>',
         },
         {
           title: 'The two you\'ll use every day',
           body: `<p>Memorise these shortcuts — they're remaps with the maths already simplified:</p>
-<pre class="code">// -1..1 → 0..1 (sin, normals → colour)
-x * 0.5 + 0.5
-// 0..1 → -1..1 (uv → centred coords)
-x * 2.0 - 1.0</pre>
+<pre class="math">−1..1 → 0..1  (sin, normals → colour):   x × 0.5 + 0.5
+0..1 → −1..1  (uv → centred coords):     x × 2 − 1</pre>
 <p>Left: a sphere's normals (−1..1) shown raw — negative parts are black. Right: remapped with ×0.5+0.5 — now every direction has a colour. That's what a normal map looks like!</p>`,
           shaders: [
             { spec: { frag: 'vec4 s = sphereNormal(uv);\ncol = s.xyz * s.w;' }, label: 'raw normal' },
             { spec: { frag: 'vec4 s = sphereNormal(uv);\ncol = (s.xyz * 0.5 + 0.5) * s.w;' }, label: 'normal * 0.5 + 0.5' },
           ],
-          code: 'vec3 n = sphereNormal(uv).xyz;   // -1..1 per axis\ncol = n * 0.5 + 0.5;             // 0..1 → visible colour',
+          code: `${FRAG_TOP}
+
+${decl('sphereNormal')}
+
+${MAIN_START}
+// the sphere's surface direction at this pixel: −1..1 per axis
+vec3 n = sphereNormal(uv).xyz;
+// −1..1 → 0..1, so negative directions get a visible colour too
+col = n * 0.5 + 0.5;
+${MAIN_END}`,
         },
         {
           title: 'Centred coordinates',
@@ -452,7 +529,16 @@ x * 2.0 - 1.0</pre>
             { name: 'o', label: 'offset', min: 0, max: 2, step: 0.05, value: 1 },
           ],
           shader: (p) => ({ frag: 'vec2 q = uv * uS - uO;\ncol = vec3(saturate(q), 0.0) + 0.6 * vec3(1.0 - smoothstep(0.0, 0.02, abs(length(q) - 0.5)));\ncol += 0.4 * vec3(1.0 - smoothstep(0.0, 0.01, min(abs(q.x), abs(q.y))));', uniforms: { uS: p.s, uO: p.o } }),
-          code: (p) => `vec2 p = uv * ${f(p.s, 2)} - ${f(p.o, 2)}; // ${n(-p.o, 2)} .. ${n(p.s - p.o, 2)}\n// white ring: length(p) = 0.5   white cross: p = 0`,
+          code: (p) => `${FRAG_TOP}
+
+${MAIN_START}
+// scale, then shift: uv's 0..1 becomes ${n(-p.o, 2)} .. ${n(p.s - p.o, 2)}
+vec2 p = uv * ${f(p.s, 2)} - ${f(p.o, 2)};
+// show p as colour: red grows with p.x, green with p.y (negatives clip to black)
+col = vec3(clamp(p, 0.0, 1.0), 0.0);
+// (in the picture, the white ring is where length(p) = 0.5
+// and the white cross is where p.x or p.y = 0)
+${MAIN_END}`,
         },
         {
           title: 'General remap in a shader',
@@ -462,7 +548,14 @@ x * 2.0 - 1.0</pre>
             { name: 'b', label: 'inMax', min: 0, max: 1, step: 0.01, value: 0.75 },
           ],
           shader: (p) => plotSpec('remap(x, uA, uB, 0.0, 1.0)', { uA: p.a, uB: p.b }),
-          code: (p) => `col = vec3(remap(uv.x, ${f(p.a, 2)}, ${f(p.b, 2)}, 0.0, 1.0));`,
+          code: (p) => `${FRAG_TOP}
+
+${decl('remap')}
+
+${MAIN_START}
+// stretch uv.x so ${f(p.a, 2)} → 0 and ${f(p.b, 2)} → 1, and show it as grey
+col = vec3(remap(uv.x, ${f(p.a, 2)}, ${f(p.b, 2)}, 0.0, 1.0));
+${MAIN_END}`,
           quiz: { q: 'Remap 5 from the range 0..10 to the range 100..200.', options: ['150', '105', '50', '500'], answer: 0, explain: 't = 5 / 10 = 0.5. Halfway from 100 to 200 = 150.' },
         },
       ],
@@ -553,22 +646,39 @@ x * 2.0 - 1.0</pre>
             { spec: { frag: 'col = vec3(uv.x);' }, label: 't = uv.x' },
             { spec: (p) => ({ frag: 'col = mix(uA, uB, uv.x);', uniforms: { uA: PAIRS[Math.round(p.k)][0], uB: PAIRS[Math.round(p.k)][1] } }), label: 'mix(A, B, t)' },
           ],
-          code: (p) => `float t = uv.x;\ncol = mix(${v(PAIRS[Math.round(p.k)][0], 1)}, ${v(PAIRS[Math.round(p.k)][1], 1)}, t);`,
+          code: (p) => `${FRAG_TOP}
+
+${MAIN_START}
+// step 1, the shape: t = left-to-right position (0 left, 1 right)
+float t = uv.x;
+// step 2, the colours: first colour at t = 0, second at t = 1
+col = mix(${v(PAIRS[Math.round(p.k)][0], 1)}, ${v(PAIRS[Math.round(p.k)][1], 1)}, t);
+${MAIN_END}`,
         },
         {
           title: 'Linear gradient in any direction',
           body: `<p>For a gradient along a direction <code>dir</code> (a unit vector), use the <b>dot product</b>:</p>
-<pre class="code">float t = dot(uv - 0.5, dir) + 0.5;</pre>
+<pre class="math">t = dot(uv − 0.5, dir) + 0.5</pre>
 <p><code>dot(p, dir)</code> measures <b>how far p has travelled along dir</b>. Measuring from the centre (uv − 0.5) and adding 0.5 keeps the middle at 0.5. Turn the angle.</p>
 <div class="note">Along a diagonal the corners reach beyond 0..1 (they're 0.707 from the centre) — fine, they just clip.</div>`,
           controls: [{ name: 'a', label: 'angle (°)', min: 0, max: 360, step: 1, value: 30 }],
           shader: (p) => ({ frag: 'vec2 dir = vec2(cos(radians(uA)), sin(radians(uA)));\nfloat t = dot(uv - 0.5, dir) + 0.5;\ncol = mix(vec3(0.08, 0.12, 0.35), vec3(1.0, 0.6, 0.2), t);\nvec2 q = uv - 0.5;\nfloat along = dot(q, dir);\nfloat arrow = (1.0 - smoothstep(0.004, 0.01, abs(q.x * dir.y - q.y * dir.x))) * step(0.0, along) * step(along, 0.35);\ncol = mix(col, vec3(1.0), arrow);', uniforms: { uA: p.a } }),
-          code: (p) => { const r = (p.a * Math.PI) / 180; return `vec2 dir = vec2(${f(Math.cos(r), 2)}, ${f(Math.sin(r), 2)}); // ${n(p.a)}°\nfloat t = dot(uv - 0.5, dir) + 0.5;\ncol = mix(navy, orange, t); // white line = dir`; },
+          code: (p) => { const r = (p.a * Math.PI) / 180; return `${FRAG_TOP}
+
+${MAIN_START}
+// the direction the gradient runs: ${n(p.a)}° → (cos, sin), length 1
+vec2 dir = vec2(${f(Math.cos(r), 2)}, ${f(Math.sin(r), 2)});
+// how far this pixel has travelled along dir, measured from the
+// centre; + 0.5 keeps the middle of the square at t = 0.5
+float t = dot(uv - 0.5, dir) + 0.5;
+// navy where t = 0, orange where t = 1 (the white line shows dir)
+col = mix(vec3(0.08, 0.12, 0.35), vec3(1.0, 0.6, 0.2), t);
+${MAIN_END}`; },
         },
         {
           title: 'Radial gradient: distance',
           body: `<p>For a round gradient, t is the <b>distance</b> from a centre, divided by the radius:</p>
-<pre class="code">float t = length(uv - center) / radius;</pre>
+<pre class="math">t = length(uv − center) / radius</pre>
 <p>t = 0 at the centre, 1 at the radius, more beyond (saturate it). Move the centre and radius.</p>`,
           controls: [
             { name: 'x', label: 'center.x', min: 0, max: 1, step: 0.01, value: 0.4 },
@@ -576,7 +686,17 @@ x * 2.0 - 1.0</pre>
             { name: 'r', label: 'radius', min: 0.1, max: 1, step: 0.01, value: 0.5 },
           ],
           shader: (p) => ({ frag: 'float t = saturate(length(uv - vec2(uX, uY)) / uR);\ncol = mix(vec3(1.0, 0.9, 0.5), vec3(0.15, 0.05, 0.25), t);', uniforms: { uX: p.x, uY: p.y, uR: p.r } }),
-          code: (p) => `float t = length(uv - vec2(${f(p.x, 2)}, ${f(p.y, 2)})) / ${f(p.r, 2)};\ncol = mix(yellow, purple, saturate(t));`,
+          code: (p) => `${FRAG_TOP}
+
+${decl('saturate')}
+
+${MAIN_START}
+// distance from the centre (${f(p.x, 2)}, ${f(p.y, 2)}), divided by the radius:
+// 0 at the centre, 1 at the radius, more beyond
+float t = length(uv - vec2(${f(p.x, 2)}, ${f(p.y, 2)})) / ${f(p.r, 2)};
+// yellow at the centre, purple from the radius on (saturate stops t at 1)
+col = mix(vec3(1.0, 0.9, 0.5), vec3(0.15, 0.05, 0.25), saturate(t));
+${MAIN_END}`,
         },
         {
           title: 'Shape the t',
@@ -587,18 +707,43 @@ x * 2.0 - 1.0</pre>
             { spec: (p) => ({ frag: 'float t = pow(uv.x, uP);\ncol = mix(vec3(0.08, 0.12, 0.35), vec3(1.0, 0.6, 0.2), t);', uniforms: { uP: p.p } }), label: 'pow(t, p)' },
           ],
           graph: { fns: (p) => [{ f: (x) => x, color: '#6c7289', dash: [4, 4] }, { f: (x) => Math.pow(x, p.p), label: 'shaped t' }], opts: GR },
-          code: (p) => `float t = uv.x;\nt = pow(t, ${f(p.p, 2)});   // shape it\ncol = mix(navy, orange, t);`,
+          code: (p) => `${FRAG_TOP}
+
+${MAIN_START}
+// left-to-right position, 0..1
+float t = uv.x;
+// bend t: a power above 1 keeps it low for longer (more navy),
+// below 1 pushes it up sooner (more orange); 0 and 1 stay put
+t = pow(t, ${f(p.p, 2)});
+// navy at t = 0, orange at t = 1
+col = mix(vec3(0.08, 0.12, 0.35), vec3(1.0, 0.6, 0.2), t);
+${MAIN_END}`,
         },
         {
           title: 'More than two colours',
           body: `<p>Three colours = two mixes chained. Each mix only works on <b>its part</b> of the t range:</p>
-<pre class="code">vec3 c = mix(A, B, smoothstep(0.0, m, t));
-c      = mix(c, C, smoothstep(m, 1.0, t));</pre>
+<pre class="math">c = mix(A, B, smoothstep(0, m, t))     ← A → B while t goes 0 → m
+c = mix(c, C, smoothstep(m, 1, t))     ← then → C while t goes m → 1</pre>
 <p>Below <code>m</code> you go A → B, above it B → C. Move the middle stop. (smoothstep gives soft joins; with saturate-inverse-lerp the joins are linear.)</p>`,
           controls: [{ name: 'm', label: 'middle stop m', min: 0.05, max: 0.95, step: 0.01, value: 0.5 }],
           shader: (p) => ({ frag: 'float t = uv.x;\nvec3 A = vec3(0.1, 0.1, 0.4);\nvec3 B = vec3(0.9, 0.2, 0.4);\nvec3 C = vec3(1.0, 0.9, 0.4);\nvec3 c = mix(A, B, smoothstep(0.0, uM, t));\nc = mix(c, C, smoothstep(uM, 1.0, t));\ncol = c;', uniforms: { uM: p.m } }),
           graph: { fns: (p) => [{ f: (x) => G.smoothstep(0, p.m, x), label: 'A→B weight' }, { f: (x) => G.smoothstep(p.m, 1, x), label: 'B→C weight' }], opts: GR },
-          code: (p) => `vec3 c = mix(A, B, smoothstep(0.0, ${f(p.m, 2)}, t));\nc      = mix(c, C, smoothstep(${f(p.m, 2)}, 1.0, t));`,
+          code: (p) => `${FRAG_TOP}
+
+${MAIN_START}
+// position along the gradient, 0..1
+float t = uv.x;
+// colour stop A (t = 0): dark blue
+vec3 A = vec3(0.1, 0.1, 0.4);
+// colour stop B (t = m = ${f(p.m, 2)}): pink
+vec3 B = vec3(0.9, 0.2, 0.4);
+// colour stop C (t = 1): yellow
+vec3 C = vec3(1.0, 0.9, 0.4);
+// first part: blend A → B while t goes 0 → ${f(p.m, 2)}
+col = mix(A, B, smoothstep(0.0, ${f(p.m, 2)}, t));
+// second part: blend that → C while t goes ${f(p.m, 2)} → 1
+col = mix(col, C, smoothstep(${f(p.m, 2)}, 1.0, t));
+${MAIN_END}`,
           quiz: { q: 'You want a gradient that runs from the bottom-left corner to the top-right. Which t?', options: ['dot(uv - 0.5, vec2(0.707, 0.707)) + 0.5', 'length(uv - 0.5)', 'uv.x * uv.y'], answer: 0, explain: 'A diagonal direction (both components 0.707 = normalised (1,1)) with the dot product gives a straight diagonal ramp.' },
         },
       ],
@@ -733,13 +878,25 @@ c      = mix(c, C, smoothstep(m, 1.0, t));</pre>
           title: 'A value as a position',
           body: `<p>mix can only blend <b>two</b> colours. What if you want fire: black → purple → red → orange → yellow → white?</p>
 <p>Paint those colours into a strip image — a <b>ramp</b> — and use your t as the <b>x position</b> to read from it:</p>
-<pre class="code">col = texture2D(uRamp, vec2(t, 0.5)).rgb;</pre>
+<pre class="math">colour = the ramp image, read at position (x = t, y = 0.5)</pre>
 <p>Top: the ramp texture. Bottom: a radial t looked up in that ramp.</p>`,
           shaders: [
             { spec: { frag: 'col = texture2D(uRamp, uv).rgb;', textures: RAMP() }, label: 'the ramp (t → colour)' },
             { spec: { frag: 'float t = 1.0 - saturate(length(uv - 0.5) * 2.0);\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;', textures: RAMP() }, label: 'radial t, looked up' },
           ],
-          code: 'float t = 1.0 - saturate(length(uv - 0.5) * 2.0); // 1 centre, 0 edge\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;           // look up colour at x = t',
+          code: `${FRAG_TOP}
+${uniform('sampler2D', 'uRamp', 'the ramp: a colour-strip image (a texture set by the app)')}
+
+${decl('saturate')}
+
+${MAIN_START}
+// distance to the centre × 2: 0 at the centre, 1 at the edge;
+// "1.0 −" flips it so t is 1 in the centre, 0 at the edge
+float t = 1.0 - saturate(length(uv - 0.5) * 2.0);
+// read the ramp's colour at x = t (any y works: the strip is
+// the same from top to bottom, 0.5 is its middle row)
+col = texture2D(uRamp, vec2(t, 0.5)).rgb;
+${MAIN_END}`,
           after: '<div class="analogy">🎨 <b>Analogy:</b> paint-by-numbers. The grey value is the number; the ramp is the legend that says which colour each number gets.</div>',
         },
         {
@@ -751,13 +908,23 @@ c      = mix(c, C, smoothstep(m, 1.0, t));</pre>
             { spec: { frag: 'col = vec3(fbm(uv * 4.0));' }, label: 'grey noise (t)' },
             { spec: (p) => ({ frag: 'float t = fbm(uv * 4.0);\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;', textures: RAMP(['palette', 'toonramp', 'gradient'][Math.round(p.k)]) }), label: 'gradient-mapped' },
           ],
-          code: (p) => `float t = fbm(uv * 4.0);\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb; // ramp: ${['palette (fire)', 'toonramp (3 bands)', 'gradient (black→white)'][Math.round(p.k)]}`,
+          code: (p) => `${FRAG_TOP}
+${uniform('sampler2D', 'uRamp', `the ramp image (a texture set by the app): here ${['palette (fire)', 'toonramp (3 bands)', 'gradient (black→white)'][Math.round(p.k)]}`)}
+
+${decl('fbm')}
+
+${MAIN_START}
+// grey cloudy noise, 0..1: this is our t
+float t = fbm(uv * 4.0);
+// swap each grey value for the ramp's colour at x = t
+col = texture2D(uRamp, vec2(t, 0.5)).rgb;
+${MAIN_END}`,
           after: '<div class="tip">💡 Artists love ramps: change the look by editing an image, no code. Unreal: <b>Curve Atlas</b> / texture lookups; Shader Graph: <b>Sample Gradient</b> node; VFX Graph / Niagara: colour-over-life curves are ramps too.</div>',
         },
         {
           title: 'Remap t before the lookup',
           body: `<p>Scale and offset t to choose <b>which part</b> of the ramp you use:</p>
-<pre class="code">t = saturate(t * contrast + offset);</pre>
+<pre class="math">t = saturate(t × contrast + offset)</pre>
 <p>Higher contrast = more of the ramp squeezed in; offset slides toward the hot or cold end. Animating offset makes "heating up" or dissolve-burn effects.</p>
 <div class="note">Use <b>clamp</b> wrap on ramp textures (or saturate t). With repeat wrap, t = 1.0 can bleed the left edge's colour into the right.</div>`,
           controls: [
@@ -765,7 +932,20 @@ c      = mix(c, C, smoothstep(m, 1.0, t));</pre>
             { name: 'o', label: 'offset', min: -1, max: 1, step: 0.01, value: -0.2 },
           ],
           shader: (p) => ({ frag: 'float t = fbm(uv * 4.0);\nt = saturate(t * uS + uO);\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;', textures: RAMP(), uniforms: { uS: p.s, uO: p.o } }),
-          code: (p) => `float t = fbm(uv * 4.0);\nt = saturate(t * ${f(p.s, 2)} + ${f(p.o, 2)});\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb;`,
+          code: (p) => `${FRAG_TOP}
+${uniform('sampler2D', 'uRamp', 'the ramp: a colour-strip image (a texture set by the app)')}
+
+${decl('saturate', 'fbm')}
+
+${MAIN_START}
+// grey cloudy noise, 0..1: this is our t
+float t = fbm(uv * 4.0);
+// contrast (×${f(p.s, 2)}) stretches t, offset (${f(p.o, 2)}) slides it;
+// saturate keeps it inside the ramp (0..1)
+t = saturate(t * ${f(p.s, 2)} + ${f(p.o, 2)});
+// look the new t up in the ramp
+col = texture2D(uRamp, vec2(t, 0.5)).rgb;
+${MAIN_END}`,
         },
         {
           title: 'Toon shading = lighting through a ramp',
@@ -775,18 +955,46 @@ c      = mix(c, C, smoothstep(m, 1.0, t));</pre>
             { spec: (p) => ({ frag: 'vec4 s = sphereNormal(uv);\nvec3 L = normalize(vec3(cos(uA), sin(uA), 0.8));\nfloat t = dot(s.xyz, L) * 0.5 + 0.5;\ncol = vec3(t) * s.w;', uniforms: { uA: p.a } }), label: 't = N·L × 0.5 + 0.5' },
             { spec: (p) => ({ frag: 'vec4 s = sphereNormal(uv);\nvec3 L = normalize(vec3(cos(uA), sin(uA), 0.8));\nfloat t = dot(s.xyz, L) * 0.5 + 0.5;\ncol = texture2D(uRamp, vec2(t, 0.5)).rgb * s.w;', textures: RAMP('toonramp'), uniforms: { uA: p.a } }), label: 'through the toon ramp' },
           ],
-          code: 'vec3 N = sphereNormal(uv).xyz;\nfloat t = dot(N, L) * 0.5 + 0.5;            // -1..1 → 0..1\ncol = texture2D(uToonRamp, vec2(t, 0.5)).rgb; // 3 hard bands',
+          code: `${FRAG_TOP}
+${uniform('sampler2D', 'uToonRamp', 'the toon ramp: a colour strip with 3 hard bands (a texture set by the app)')}
+${uniform('vec3', 'uLightDir', 'direction towards the light, length 1 (set by the app)')}
+
+${decl('sphereNormal')}
+
+${MAIN_START}
+// the direction the sphere's surface faces at this pixel
+vec3 N = sphereNormal(uv).xyz;
+// simple lighting: 1 facing the light, −1 facing away;
+// × 0.5 + 0.5 moves it into 0..1 so it can be a ramp position
+float t = dot(N, uLightDir) * 0.5 + 0.5;
+// look the lighting up in the ramp: its hard bands become toon shadows
+col = texture2D(uToonRamp, vec2(t, 0.5)).rgb;
+${MAIN_END}`,
         },
         {
           title: 'Ramps in pure code',
           body: `<p>No texture? Chain mixes (previous concept) or posterize t first for hard bands:</p>
-<pre class="code">// 0, 0.5 or 1:
-float bands = floor(t * 3.0) / 2.0;
-col = mix(shadow, light, bands);</pre>
+<pre class="math">bands = min(floor(t × 3), 2) / 2      → 0, 0.5 or 1
+colour = mix(shadow, light, bands)</pre>
 <p>Textures win when artists need to tweak colours freely; code wins when you need just two or three colours and want zero texture reads.</p>`,
           controls: [{ name: 'n', label: 'bands', min: 2, max: 8, step: 1, value: 3 }],
           shader: (p) => ({ frag: 'vec4 s = sphereNormal(uv);\nvec3 L = normalize(vec3(0.5, 0.6, 0.7));\nfloat t = saturate(dot(s.xyz, L) * 0.5 + 0.5);\nfloat b = floor(t * uN * 0.999) / (uN - 1.0);\ncol = mix(vec3(0.15, 0.1, 0.35), vec3(1.0, 0.85, 0.7), b) * s.w;', uniforms: { uN: p.n } }),
-          code: (p) => `float t = dot(N, L) * 0.5 + 0.5;\nfloat b = floor(t * ${f(p.n)}) / ${f(p.n - 1)};\ncol = mix(shadow, light, b);`,
+          code: (p) => `${FRAG_TOP}
+${uniform('vec3', 'uLightDir', 'direction towards the light, length 1 (set by the app)')}
+
+${decl('saturate', 'sphereNormal')}
+
+${MAIN_START}
+// the direction the sphere's surface faces at this pixel
+vec3 N = sphereNormal(uv).xyz;
+// simple lighting moved into 0..1 (0 = facing away, 1 = facing the light)
+float t = saturate(dot(N, uLightDir) * 0.5 + 0.5);
+// chop t into ${n(p.n)} steps: floor gives 0, 1 … ${n(p.n - 1)} (min stops t = 1 making
+// an extra step), ÷ ${n(p.n - 1)} spreads them evenly over 0..1
+float b = min(floor(t * ${f(p.n)}), ${f(p.n - 1)}) / ${f(p.n - 1)};
+// shadow colour at b = 0, light colour at b = 1
+col = mix(vec3(0.15, 0.1, 0.35), vec3(1.0, 0.85, 0.7), b);
+${MAIN_END}`,
           quiz: { q: 'In <code>texture2D(uRamp, vec2(t, 0.5))</code>, why is the y coordinate just 0.5?', options: ['The ramp is the same from top to bottom, so any y gives the same colour', 'y must always be 0.5 in GLSL', 'It makes the colour 50% brighter'], answer: 0, explain: 'A ramp only varies along x. 0.5 is a safe middle row; any value 0..1 would do.' },
         },
       ],
