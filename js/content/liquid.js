@@ -702,15 +702,19 @@ const wobConcept = {
         { name: 'z', label: 'wob.y (slope along z)', min: -0.8, max: 0.8, step: 0.01, value: 0 },
       ],
       shader: (v) => liqSpec({ fill: 0.55, wob: [v.x, v.z], liq: LIQ.blue }),
-      code: (v) => `// ── declared at the top of the fragment shader ──
-uniform float uFill; // fill height at the pivot, set by the material
-varying vec3 vRel;   // this pixel's position relative to the bottle's pivot
+      code: (v) => `// ── at the top of the fragment shader ──
+// fill height at the pivot (a material setting)
+uniform float uFill;
+// this pixel's position, measured from the
+// bottle's pivot (sent by the vertex shader)
+varying vec3 vRel;
 
 // ── inside main() ──
-// height of the tilted surface right above/below this pixel:
-// fill + (slope along x) × x + (slope along z) × z
+// height of the tilted surface at this pixel:
+// fill + (slope along x)·x + (slope along z)·z
 float surface = uFill + ${f(v.x, 2)} * vRel.x + ${f(v.z, 2)} * vRel.z;
-if (vRel.y > surface) discard; // pixel is above the liquid: don't draw it`,
+// pixel is above the surface → don't draw it
+if (vRel.y > surface) discard;`,
       after: steps('Wobble', WOB_STEPS, 0),
     },
     {
