@@ -1,5 +1,5 @@
 // Topic — Post-processing: full-screen passes that treat the frame as a texture.
-import { tf, q, distinct, f, h, shaderView } from './_kit.js';
+import { tf, q, distinct, f, h, shaderView, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
 
 const r2 = (x) => Math.round(x * 100) / 100;
 const n3 = (x) => +(+x).toFixed(3) + '';
@@ -11,6 +11,20 @@ const noPeek = (slots) => slots.map((sl) => ({ ...sl, placeholder: sl.options.fi
 // "The frame" = the photo texture.
 const FRAME = { uScene: 'photo' };
 const SCENE = 'vec3 scene(vec2 p){ return texture2D(uScene, p).rgb; }';
+// ---- Snippet context (display only, never fed to a shader spec) ----
+// Every post snippet reads the rendered frame from uScene.
+const POST_TOP = `${FRAG_TOP}
+${uniform('sampler2D', 'uScene', 'the rendered frame, as a texture')}`;
+// MAIN_START plus c = this pixel of the frame.
+const POST_START = `${MAIN_START}
+// this pixel of the rendered frame
+vec3 c = texture2D(uScene, uv).rgb;`;
+// Commented version of SCENE.
+const SCENE_DECL = `// the frame's colour at position p
+vec3 scene(vec2 p) {
+  // look up the frame texture at p, keep the rgb
+  return texture2D(uScene, p).rgb;
+}`;
 const post = (frag, uniforms = {}, extra = {}) => ({ defs: SCENE + (extra.defs || ''), frag, uniforms, textures: { ...FRAME, ...(extra.textures || {}) } });
 
 // 3x3 kernel written as rows top→bottom (like on paper) → mat3 uniform (column-major, [x][y] with y up)
@@ -76,11 +90,26 @@ export default {
   blurb: 'Full-screen passes: colour grading, vignette, blur, edges, chromatic aberration and bloom.',
   cheatsheet: `
 <p>A post pass draws one quad over the screen; the fragment shader runs <b>once per screen pixel</b> and reads the rendered frame as a texture.</p>
-<pre class="code">vec3 c = texture2D(uScene, uv).rgb;          // this pixel of the frame
-c *= exposure;                                // brightness
-c = (c - 0.5) * contrast + 0.5;               // contrast around mid-grey
-c = mix(vec3(luma(c)), c, saturation);        // 0 = grey, 1 = original
-c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
+<pre class="code">${POST_TOP}
+// grade settings (sliders in the post-process volume)
+uniform float uExposure, uContrast, uSaturation;
+// vignette: radius where it reaches black, and fade width
+uniform float uRadius, uSoft;
+
+${decl('luma')}
+
+${POST_START}
+// brightness (exposure-style multiply)
+c *= uExposure;
+// contrast: push values away from mid-grey 0.5
+c = (c - 0.5) * uContrast + 0.5;
+// saturation: 0 = grey, 1 = original, more = extra colourful
+c = mix(vec3(luma(c)), c, uSaturation);
+// vignette: darken by the distance from the screen centre
+c *= 1.0 - smoothstep(uRadius - uSoft, uRadius, length(uv - 0.5));
+// output the graded colour
+col = c;
+${MAIN_END}</pre>
 <ul>
 <li><b>Blur</b>: weighted average of neighbours. Weights (the <b>kernel</b>) must <b>sum to 1</b> to keep brightness. N×N kernel = N² samples; separable blur = 2N.</li>
 <li><b>Edges</b>: difference between neighbours. Edge kernels sum to <b>0</b> (flat areas → 0). Sobel = [-1 0 1; -2 0 2; -1 0 1].</li>
@@ -103,14 +132,31 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
 <p>Here the photo plays the role of "the rendered frame".</p>
 <div class="analogy">📸 <b>Analogy:</b> an Instagram filter. The photo is already taken; the filter just repaints each pixel based on the photo.</div>`,
           shader: post('col = scene(uv);'),
-          code: 'uniform sampler2D uScene;      // the rendered frame\nvoid main() {\n  vec3 c = texture2D(uScene, vUv).rgb;\n  gl_FragColor = vec4(c, 1.0);  // unchanged = "identity pass"\n}',
+          code: `// ── the whole fragment shader of an "identity" pass ──
+// the rendered frame, as a texture
+uniform sampler2D uScene;
+// this pixel's position on the screen, 0..1
+varying vec2 vUv;
+
+// runs once for every pixel of the screen
+void main() {
+  // read this pixel of the frame
+  vec3 c = texture2D(uScene, vUv).rgb;
+  // output it unchanged = an "identity pass"
+  gl_FragColor = vec4(c, 1.0);
+}`,
         },
         {
           title: 'Your first effect',
           body: `<p>Everything a post shader does is: read <code>c</code>, change it, output it. Mix between the original and its <b>negative</b> (<code>1.0 - c</code>):</p>`,
           controls: [{ name: 'k', label: 'invert amount', min: 0, max: 1, step: 0.01, value: 0.5 }],
           shader: (v) => post('vec3 c = scene(uv);\ncol = mix(c, 1.0 - c, uK);', { uK: v.k }),
-          code: (v) => `vec3 c = texture2D(uScene, uv).rgb;\ncol = mix(c, 1.0 - c, ${f(v.k, 2)});`,
+          code: (v) => `${POST_TOP}
+
+${POST_START}
+// blend from the original (0) to its negative 1 − c (1)
+col = mix(c, 1.0 - c, ${f(v.k, 2)});
+${MAIN_END}`,
           after: '<div class="note">At 0.5 every channel becomes exactly 0.5 — a flat grey. Can you see why? mix(c, 1−c, 0.5) = (c + 1 − c) / 2.</div>',
         },
         {
@@ -119,7 +165,16 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
 <p>Here the right half reads the <b>left</b> half, mirrored.</p>`,
           controls: [{ name: 'm', label: 'mirror line', min: 0.2, max: 0.8, step: 0.01, value: 0.5 }],
           shader: (v) => post('vec2 p = uv;\nif (p.x > uM) p.x = 2.0 * uM - p.x;\ncol = scene(p);', { uM: v.m }),
-          code: (v) => `vec2 p = uv;\nif (p.x > ${f(v.m, 2)}) p.x = ${f(2 * v.m, 2)} - p.x; // reflect\ncol = texture2D(uScene, p).rgb;`,
+          code: (v) => `${POST_TOP}
+
+${MAIN_START}
+// where to read the frame: start at this pixel
+vec2 p = uv;
+// right of the mirror line → read the same distance to its left
+if (p.x > ${f(v.m, 2)}) p.x = ${f(2 * v.m, 2)} - p.x;
+// show the frame's colour from that (maybe mirrored) position
+col = texture2D(uScene, p).rgb;
+${MAIN_END}`,
         },
         {
           title: 'It runs for EVERY screen pixel',
@@ -129,13 +184,14 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
             { name: 's', label: 'texture reads per pixel', min: 1, max: 25, step: 1, value: 9 },
             { name: 'r', label: 'resolution scale', min: 0.25, max: 1, step: 0.25, value: 1 },
           ],
-          code: (v) => { const px = 2532 * 1170 * v.r * v.r; return `// iPhone 12: 2532 × 1170 = 2.96 M pixels\npixels  = 2.96 M × ${v.r} × ${v.r} = ${(px / 1e6).toFixed(2)} M\nreads   = ${(px / 1e6).toFixed(2)} M × ${v.s} = ${(px * v.s / 1e6).toFixed(1)} M per frame\n× 60 fps = ${(px * v.s * 60 / 1e9).toFixed(2)} BILLION reads per second`; },
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => { const px = 2532 * 1170 * v.r * v.r; return `iPhone 12: 2532 × 1170 = 2.96 M pixels\npixels  = 2.96 M × ${v.r} × ${v.r} = ${(px / 1e6).toFixed(2)} M\nreads   = ${(px / 1e6).toFixed(2)} M × ${v.s} = ${(px * v.s / 1e6).toFixed(1)} M per frame\n× 60 fps = ${(px * v.s * 60 / 1e9).toFixed(2)} BILLION reads per second`; },
           after: '<div class="tip">💡 Half resolution = ¼ of the pixels (both width and height halve). Bloom and depth of field are usually computed at half or quarter res, then upscaled.</div>',
         },
         {
           title: 'Chains of passes',
           body: `<p>Real post stacks run <b>several passes</b>. Each pass's output texture is the next pass's input:</p>
-<pre class="code">scene → bloom → depth of field → colour grading → tonemapping → vignette → UI on top</pre>
+<pre class="math" data-label="Pass order · not shader code">scene → bloom → depth of field → colour grading → tonemapping → vignette → UI on top</pre>
 <p>Passes that need neighbours (blur) are separate passes; cheap per-pixel tweaks (contrast, tint, vignette) are often merged into one "uber" shader to save reads.</p>
 <div class="tip">💡 Unity URP/HDRP: <b>Volume</b> with post-processing overrides. Unreal: <b>Post Process Volume</b>, plus custom <b>Post Process Materials</b> where <code>SceneTexture:PostProcessInput0</code> is exactly our <code>uScene</code>.</div>`,
           quiz: { q: 'A post shader with 9 texture reads, at full 1920×1080. Roughly how many reads per frame?', options: ['~18.7 million', '~2 million', '~9 thousand'], answer: 0, explain: '1920 × 1080 ≈ 2.07 M pixels × 9 ≈ 18.7 M reads — every frame.' },
@@ -220,27 +276,50 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
           ],
           shader: (v) => post('col = clamp(scene(uv) * uB + uA, 0.0, 1.0);', { uB: v.b, uA: v.a }),
           graph: { fns: (v) => [{ f: (x) => Math.min(1, Math.max(0, x * v.b + v.a)), label: 'out = in × b + a' }, { f: (x) => x, color: '#555', dash: [4, 4] }], opts: { xmin: 0, xmax: 1, ymin: -0.05, ymax: 1.05 } },
-          code: (v) => `col = clamp(c * ${f(v.b, 2)} + ${f(v.a, 2)}, 0.0, 1.0);`,
+          code: (v) => `${POST_TOP}
+
+${POST_START}
+// multiply (× ${f(v.b, 2)}), then add (${f(v.a, 2)});
+// clamp keeps the result inside 0..1
+col = clamp(c * ${f(v.b, 2)} + ${f(v.a, 2)}, 0.0, 1.0);
+${MAIN_END}`,
         },
         {
           title: 'Contrast: stretch around 0.5',
           body: `<p>Contrast = how far apart darks and brights are. Move every value <b>away from</b> (or towards) mid-grey:</p>
-<pre class="code">c = (c - 0.5) * k + 0.5;</pre>
+<pre class="math">new = (c − 0.5) × k + 0.5</pre>
 <p>Why 0.5? Subtract it → mid-grey becomes 0, darks negative, brights positive. Multiply → they spread apart (k&gt;1) or squeeze together (k&lt;1). Add 0.5 back. Mid-grey itself never moves — it's the <b>pivot</b>.</p>`,
           controls: [{ name: 'k', label: 'contrast k', min: 0, max: 3, step: 0.05, value: 1.6 }],
           shader: (v) => post('col = clamp((scene(uv) - 0.5) * uK + 0.5, 0.0, 1.0);', { uK: v.k }),
           graph: { fns: (v) => [{ f: (x) => Math.min(1, Math.max(0, (x - 0.5) * v.k + 0.5)), label: `(in − 0.5) × ${v.k} + 0.5` }, { f: (x) => x, color: '#555', dash: [4, 4] }], opts: (v) => ({ xmin: 0, xmax: 1, ymin: -0.05, ymax: 1.05, points: [{ x: 0.5, y: 0.5, color: '#fff', label: 'pivot' }] }) },
-          code: (v) => `col = (c - 0.5) * ${f(v.k, 2)} + 0.5;\n// 0.2 → ${n3((0.2 - 0.5) * v.k + 0.5)},  0.5 → 0.5,  0.8 → ${n3((0.8 - 0.5) * v.k + 0.5)}`,
+          code: (v) => `${POST_TOP}
+
+${POST_START}
+// centre on mid-grey (−0.5), scale by k, put back (+0.5):
+// k > 1 spreads darks and brights apart, k < 1 squeezes them
+col = (c - 0.5) * ${f(v.k, 2)} + 0.5;
+${MAIN_END}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `0.2 → ${n3((0.2 - 0.5) * v.k + 0.5)}\n0.5 → 0.5   (the pivot never moves)\n0.8 → ${n3((0.8 - 0.5) * v.k + 0.5)}`,
           quiz: { q: 'Contrast k = 0. What does the image become?', options: ['Flat mid-grey', 'Black', 'Unchanged'], answer: 0, explain: '(c − 0.5) × 0 + 0.5 = 0.5 for every channel.' },
         },
         {
           title: 'Saturation: mix with grey',
           body: `<p>Saturation = how colourful. First find the pixel's grey version, its <b>luma</b> (perceived brightness — green counts most, blue least):</p>
-<pre class="code">float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); // = luma(c)</pre>
+<pre class="math">luma = 0.2126 × red + 0.7152 × green + 0.0722 × blue</pre>
 <p>Then <code>mix(vec3(l), c, s)</code>: s = 0 → grey, s = 1 → original, s &gt; 1 → <b>extra</b> colourful (it extrapolates away from grey).</p>`,
           controls: [{ name: 's', label: 'saturation s', min: 0, max: 2.5, step: 0.05, value: 0.3 }],
           shader: (v) => post('vec3 c = scene(uv);\ncol = clamp(mix(vec3(luma(c)), c, uS), 0.0, 1.0);', { uS: v.s }),
-          code: (v) => `float l = luma(c);\ncol = mix(vec3(l), c, ${f(v.s, 2)});`,
+          code: (v) => `${POST_TOP}
+
+${decl('luma')}
+
+${POST_START}
+// the pixel's grey version (its perceived brightness)
+float l = luma(c);
+// 0 = grey, 1 = original, above 1 = pushed away from grey
+col = mix(vec3(l), c, ${f(v.s, 2)});
+${MAIN_END}`,
           after: '<div class="note">Why not just average (r+g+b)/3? Our eyes are much more sensitive to green. Pure blue at full strength looks darker than pure green — luma weights reflect that.</div>',
         },
         {
@@ -253,7 +332,12 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
             { name: 'b', label: 'tint.b', min: 0, max: 1, step: 0.05, value: 0.6 },
           ],
           shader: (v) => post('col = scene(uv) * uT;', { uT: [v.r, v.g, v.b] }),
-          code: (v) => `col = c * vec3(${f(v.r, 2)}, ${f(v.g, 2)}, ${f(v.b, 2)});`,
+          code: (v) => `${POST_TOP}
+
+${POST_START}
+// multiply each channel by the tint, like looking through coloured glass
+col = c * vec3(${f(v.r, 2)}, ${f(v.g, 2)}, ${f(v.b, 2)});
+${MAIN_END}`,
         },
         {
           title: 'A full grade',
@@ -264,7 +348,22 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
             { name: 's', label: 'saturation', min: 0, max: 2, step: 0.05, value: 1.3 },
           ],
           shader: (v) => gradeSpec(v.b, v.k, v.s, [1, 0.95, 0.9]),
-          code: (v) => `c *= ${f(v.b, 2)};                  // brightness\nc = (c - 0.5) * ${f(v.k, 2)} + 0.5;   // contrast\nc = mix(vec3(luma(c)), c, ${f(v.s, 2)}); // saturation\nc *= vec3(1.0, 0.95, 0.9);     // warm tint\ncol = clamp(c, 0.0, 1.0);`,
+          code: (v) => `${POST_TOP}
+
+${decl('luma')}
+
+${POST_START}
+// brightness
+c *= ${f(v.b, 2)};
+// contrast around mid-grey
+c = (c - 0.5) * ${f(v.k, 2)} + 0.5;
+// saturation
+c = mix(vec3(luma(c)), c, ${f(v.s, 2)});
+// warm tint: a little less green, a bit less blue
+c *= vec3(1.0, 0.95, 0.9);
+// keep the result inside 0..1
+col = clamp(c, 0.0, 1.0);
+${MAIN_END}`,
           after: '<div class="tip">💡 Unity <b>Color Adjustments</b>: Post Exposure, Contrast, Saturation, Color Filter — the same four. Unreal Post Process Volume: <b>Color Grading</b> (Saturation, Contrast, Gain, Offset…). Pros often bake the whole grade into a <b>LUT</b> texture: one lookup replaces all the maths.</div>',
         },
       ],
@@ -378,17 +477,25 @@ c *= 1.0 - smoothstep(r - soft, r, length(uv - 0.5)); // vignette</pre>
         {
           title: 'Distance from the centre',
           body: `<p>A vignette darkens the corners, like an old lens — it pulls the eye to the middle. The key number is how far each pixel is from the centre:</p>
-<pre class="code">float d = length(uv - 0.5);  // 0 in the middle, ~0.71 in the corners</pre>
+<pre class="math">d = distance from the centre = length(uv − (0.5, 0.5))
+  0 in the middle, ≈ 0.71 in the corners</pre>
 <p>Here's d shown as brightness. Corners are √(0.5² + 0.5²) ≈ 0.71 away.</p>`,
           controls: [{ name: 'k', label: 'show d × k', min: 1, max: 2, step: 0.05, value: 1.4 }],
           shader: (v) => ({ frag: 'float d = length(uv - 0.5);\ncol = vec3(d * uK);', uniforms: { uK: v.k } }),
-          code: (v) => `float d = length(uv - 0.5);\ncol = vec3(d * ${f(v.k, 2)});`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// distance from this pixel to the centre of the screen
+float d = length(uv - 0.5);
+// show it as grey (× ${f(v.k, 2)} so it's easier to see)
+col = vec3(d * ${f(v.k, 2)});
+${MAIN_END}`,
         },
         {
           title: 'Turn distance into darkening',
           body: `<p>We want a multiplier: <b>1</b> (keep) near the centre, falling to <b>0</b> (black) towards the edges. <code>smoothstep</code> does that with a soft edge:</p>
-<pre class="code">float v = 1.0 - smoothstep(r - soft, r, d);
-col = c * v;</pre>
+<pre class="math">multiplier = 1 − smoothstep(r − soft, r, d)
+result     = colour × multiplier</pre>
 <p>r = where it reaches black, soft = how wide the fade is.</p>`,
           controls: [
             { name: 'r', label: 'radius r', min: 0.3, max: 1, step: 0.01, value: 0.75 },
@@ -396,24 +503,55 @@ col = c * v;</pre>
           ],
           shader: (v) => post('float d = length(uv - 0.5);\nfloat vig = 1.0 - smoothstep(uR - uS, uR, d);\ncol = scene(uv) * vig;', { uR: v.r, uS: v.s }),
           graph: { fns: (v) => [{ f: (d) => 1 - (d <= v.r - v.s ? 0 : d >= v.r ? 1 : fade((d - (v.r - v.s)) / v.s)), label: 'multiplier v(d)' }], opts: { xmin: 0, xmax: 0.75, ymin: -0.05, ymax: 1.05 } },
-          code: (v) => `float vig = 1.0 - smoothstep(${f(v.r - v.s, 2)}, ${f(v.r, 2)}, d);\ncol = c * vig;`,
+          code: (v) => `${POST_TOP}
+
+${POST_START}
+// distance from this pixel to the centre of the screen
+float d = length(uv - 0.5);
+// multiplier: 1 up to distance ${f(v.r - v.s, 2)}, fading to 0 at ${f(v.r, 2)}
+float vig = 1.0 - smoothstep(${f(v.r - v.s, 2)}, ${f(v.r, 2)}, d);
+// darken the frame by the multiplier
+col = c * vig;
+${MAIN_END}`,
         },
         {
           title: 'Strength',
           body: `<p>Real vignettes rarely go fully black. Blend the multiplier towards 1 with a <b>strength</b>:</p>
-<pre class="code">col = c * mix(1.0, vig, strength);</pre>`,
+<pre class="math">result = colour × mix(1, vig, strength)</pre>`,
           controls: [{ name: 'k', label: 'strength', min: 0, max: 1, step: 0.05, value: 0.6 }],
           shader: (v) => post('float d = length(uv - 0.5);\nfloat vig = 1.0 - smoothstep(0.3, 0.75, d);\ncol = scene(uv) * mix(1.0, vig, uK);', { uK: v.k }),
-          code: (v) => `float vig = 1.0 - smoothstep(0.3, 0.75, d);\ncol = c * mix(1.0, vig, ${f(v.k, 2)}); // corners keep ${Math.round((1 - v.k) * 100)}%`,
+          code: (v) => `${POST_TOP}
+
+${POST_START}
+// distance from this pixel to the centre of the screen
+float d = length(uv - 0.5);
+// multiplier: 1 in the middle, 0 from distance 0.75 on
+float vig = 1.0 - smoothstep(0.3, 0.75, d);
+// blend the multiplier towards 1 (no change) by the strength:
+// the corners keep ${Math.round((1 - v.k) * 100)}% of their brightness
+col = c * mix(1.0, vig, ${f(v.k, 2)});
+${MAIN_END}`,
         },
         {
           title: 'Wide screens: fix the aspect',
           body: `<p>uv is 0..1 on both axes even when the screen is wide. On a 16:9 screen, <code>length(uv - 0.5)</code> gives an <b>oval</b> stretched sideways. Multiply x by the aspect ratio first to get a true circle:</p>
-<pre class="code">vec2 p = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);</pre>
+<pre class="math">p = (uv − 0.5) × (width ÷ height, 1)</pre>
 <p>Our previews are square, so here we fake a wide screen by squashing.</p>`,
           controls: [{ name: 'a', label: 'aspect correction', min: 0, max: 1, step: 1, value: 0 }],
           shader: (v) => ({ frag: 'vec2 suv = vec2(uv.x, (uv.y - 0.5) * 1.78 + 0.5); // pretend 16:9\nvec2 p = (suv - 0.5) * vec2(mix(1.0, 1.78, uA), 1.0);\nfloat vig = 1.0 - smoothstep(0.25, 0.5, length(p));\nfloat inside = step(abs(uv.y - 0.5), 0.281);\ncol = vec3(vig) * inside;', uniforms: { uA: v.a } }),
-          code: (v) => v.a ? 'vec2 p = (uv - 0.5) * vec2(1.78, 1.0); // aspect-corrected\nfloat d = length(p);   // → round' : 'vec2 p = uv - 0.5;\nfloat d = length(p);   // → oval on a wide screen',
+          code: (v) => `${FRAG_TOP}
+${uniform('vec2', 'uRes', 'the screen size in pixels (width, height)')}
+
+${MAIN_START}
+${v.a ? `// centre the coordinates, then stretch x by width ÷ height
+// (16 ÷ 9 ≈ 1.78) so x and y units are the same length
+vec2 p = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);` : `// centre the coordinates: (0, 0) = middle of the screen
+vec2 p = uv - 0.5;`}
+// distance from the centre: ${v.a ? 'a true circle' : 'an oval on a wide screen'}
+float d = length(p);
+// a soft vignette from that distance
+col = vec3(1.0 - smoothstep(0.25, 0.5, d));
+${MAIN_END}`,
           after: '<div class="tip">💡 Unity Vignette: Intensity, Smoothness, Roundness (= aspect correction), Center. Unreal: Vignette Intensity in the Post Process Volume.</div>',
           quiz: { q: 'Which pixel gets the most darkening from <code>1.0 - smoothstep(0.3, 0.7, length(uv - 0.5))</code>?', options: ['A corner, uv (1, 1)', 'The centre, uv (0.5, 0.5)', 'The middle of the top edge, uv (0.5, 1)'], answer: 0, explain: 'The corner is farthest from the centre (0.71) → multiplier 0. The top-middle is 0.5 away → partly dark.' },
         },
@@ -494,7 +632,21 @@ col = c * v;</pre>
             { name: 'd', label: 'spacing (uv)', min: 0.002, max: 0.03, step: 0.001, value: 0.01 },
           ],
           shader: (v) => post('vec3 s = vec3(0.0);\nfor (int i = 0; i < 9; i++){\n  if (float(i) >= uN) break;\n  float o = (float(i) - (uN - 1.0) * 0.5) * uD;\n  s += scene(uv + vec2(o, 0.0));\n}\ncol = s / uN;', { uN: v.n, uD: v.d }),
-          code: (v) => { const h2 = (v.n - 1) / 2; return `vec3 s = vec3(0.0);\nfor (int i = 0; i < ${v.n}; i++) {\n  float o = (float(i) - ${f(h2)}) * ${f(v.d, 3)}; // ${-h2}…${h2} steps\n  s += texture2D(uScene, uv + vec2(o, 0.0)).rgb;\n}\ncol = s / ${f(v.n)};  // average`; },
+          code: (v) => { const h2 = (v.n - 1) / 2; return `${POST_TOP}
+
+${MAIN_START}
+// running total of the samples
+vec3 s = vec3(0.0);
+// take ${v.n} samples in a row
+for (int i = 0; i < ${v.n}; i++) {
+  // sideways offset: ${-h2}…${h2} steps of ${f(v.d, 3)}
+  float o = (float(i) - ${f(h2)}) * ${f(v.d, 3)};
+  // add the frame's colour at that offset
+  s += texture2D(uScene, uv + vec2(o, 0.0)).rgb;
+}
+// divide by the count → the average
+col = s / ${f(v.n)};
+${MAIN_END}`; },
           after: '<div class="analogy">🍹 Like stirring neighbouring drinks together: each glass becomes the average of itself and its neighbours. Sharp colour differences disappear.</div>',
         },
         {
@@ -507,7 +659,25 @@ col = c * v;</pre>
             { name: 'd', label: 'sample spacing', min: 0.002, max: 0.03, step: 0.001, value: 0.012 },
           ],
           shader: (v) => kspec(['identity', 'box', 'gauss'][v.m], v.d),
-          code: (v) => { const key = ['identity', 'box', 'gauss'][v.m]; return `// ${KERNELS[key].name}\n${fmtK(KERNELS[key].rows, KERNELS[key].scale)}\n\nfor each of the 9 offsets o:\n  sum += weight[o] * texture2D(uScene, uv + o * ${f(v.d, 3)}).rgb;`; },
+          mathLabel: 'The kernel · not shader code',
+          math: (v) => { const key = ['identity', 'box', 'gauss'][v.m]; return `${KERNELS[key].name}\n${fmtK(KERNELS[key].rows, KERNELS[key].scale)}`; },
+          code: (v) => `${POST_TOP}
+// the 9 weights (the kernel above), sent from the CPU
+uniform mat3 uK;
+
+${MAIN_START}
+// running total of weighted samples
+vec3 sum = vec3(0.0);
+// visit the 3×3 neighbours (column x, row y; row 0 = bottom)
+for (int x = 0; x < 3; x++) for (int y = 0; y < 3; y++) {
+  // offset to this neighbour: −1, 0 or +1 steps of ${f(v.d, 3)}
+  vec2 o = vec2(float(x) - 1.0, float(y) - 1.0) * ${f(v.d, 3)};
+  // add the neighbour's colour × its weight
+  sum += uK[x][y] * texture2D(uScene, uv + o).rgb;
+}
+// the weighted sum is the new colour
+col = sum;
+${MAIN_END}`,
         },
         {
           title: 'Weights must sum to 1',
@@ -515,7 +685,8 @@ col = c * v;</pre>
 <p>That's why the box kernel is ×1/9 (nine 1s / 9 = 1) and the Gaussian ×1/16 (1+2+1+2+4+2+1+2+1 = 16).</p>`,
           controls: [{ name: 's', label: 'weight per sample (×1/9)', min: 0.5, max: 1.6, step: 0.05, value: 1.3 }],
           shader: (v) => post('col = conv(uv, uK, 0.008);', { uK: kmat([[1, 1, 1], [1, 1, 1], [1, 1, 1]].map((r) => r.map((x) => x * v.s / 9))) }, { defs: KERNEL_DEFS }),
-          code: (v) => `// each weight = ${f(v.s, 2)} / 9 = ${n3(v.s / 9)}\n// sum of 9 weights = ${f(v.s, 2)}  ${Math.abs(v.s - 1) < 0.001 ? '✓ brightness kept' : v.s > 1 ? '→ brighter!' : '→ darker!'}`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `each weight = ${f(v.s, 2)} ÷ 9 = ${n3(v.s / 9)}\nsum of 9 weights = ${f(v.s, 2)}  ${Math.abs(v.s - 1) < 0.001 ? '✓ brightness kept' : v.s > 1 ? '→ brighter!' : '→ darker!'}`,
           quiz: { q: 'A 1D kernel [0.25, ?, 0.25]. What must the centre weight be?', options: ['0.5', '0.25', '1.0'], answer: 0, explain: '0.25 + 0.5 + 0.25 = 1.' },
         },
         {
@@ -523,7 +694,8 @@ col = c * v;</pre>
           body: `<p>A bigger, smoother blur needs a bigger kernel. An N×N kernel needs <b>N²</b> texture reads per pixel — it explodes quickly.</p>
 <p>Trick: a Gaussian blur is <b>separable</b>. Blur horizontally in one pass, then vertically in a second pass: <b>N + N</b> reads instead of N×N. Same result!</p>`,
           controls: [{ name: 'r', label: 'blur radius (texels)', min: 1, max: 12, step: 1, value: 4 }],
-          code: (v) => { const N = 2 * v.r + 1; return `N = 2 × ${v.r} + 1 = ${N}\none 2D pass:      ${N} × ${N} = ${N * N} reads per pixel\nseparable (2 pass): ${N} + ${N} = ${2 * N} reads per pixel\n→ ${(N * N / (2 * N)).toFixed(1)}× cheaper`; },
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => { const N = 2 * v.r + 1; return `N = 2 × ${v.r} + 1 = ${N}\none 2D pass:      ${N} × ${N} = ${N * N} reads per pixel\nseparable (2 pass): ${N} + ${N} = ${2 * N} reads per pixel\n→ ${(N * N / (2 * N)).toFixed(1)}× cheaper`; },
           after: '<div class="tip">💡 More tricks: blur a <b>downsampled</b> copy (½ or ¼ res), and place samples <b>between</b> two texels so linear filtering averages 2 texels in 1 read. Bloom and DoF use chains of small blurs on smaller and smaller textures.</div>',
         },
       ],
@@ -641,7 +813,20 @@ col = c * v;</pre>
             { name: 'g', label: 'gain', min: 1, max: 10, step: 0.5, value: 4 },
           ],
           shader: (v) => post('vec2 e = vec2(uD, 0.0);\nfloat dx = luma(scene(uv + e)) - luma(scene(uv - e));\ncol = vec3(abs(dx) * uG);', { uD: v.d, uG: v.g }),
-          code: (v) => `vec2 e = vec2(${f(v.d, 3)}, 0.0);\nfloat dx = luma(scene(uv + e)) - luma(scene(uv - e));\ncol = vec3(abs(dx) * ${f(v.g, 1)});`,
+          code: (v) => `${POST_TOP}
+
+${SCENE_DECL}
+
+${decl('luma')}
+
+${MAIN_START}
+// one step to the right (${f(v.d, 3)} of the screen)
+vec2 e = vec2(${f(v.d, 3)}, 0.0);
+// brightness on the right minus on the left: big at an edge
+float dx = luma(scene(uv + e)) - luma(scene(uv - e));
+// size of the difference, × ${f(v.g, 1)} so it's visible
+col = vec3(abs(dx) * ${f(v.g, 1)});
+${MAIN_END}`,
           after: '<div class="note">Only comparing left/right finds <b>vertical</b> edges (the mountain sides). The flat horizon is invisible — its change is up/down!</div>',
         },
         {
@@ -649,18 +834,61 @@ col = c * v;</pre>
           body: `<p>Do the same vertically, then combine the two differences as a vector: <code>length(vec2(dx, dy))</code> — the <b>gradient</b> strength. (Yes, the same "how steep is it here" idea as in gradient noise.)</p>`,
           controls: [{ name: 'm', label: '0 dx only · 1 dy only · 2 both', min: 0, max: 2, step: 1, value: 2 }],
           shader: (v) => post('vec2 e = vec2(0.006, 0.0);\nfloat dx = luma(scene(uv + e.xy)) - luma(scene(uv - e.xy));\nfloat dy = luma(scene(uv + e.yx)) - luma(scene(uv - e.yx));\nfloat g = uM < 0.5 ? abs(dx) : uM < 1.5 ? abs(dy) : length(vec2(dx, dy));\ncol = vec3(g * 4.0);', { uM: v.m }),
-          code: (v) => `float dx = luma(right) - luma(left);\nfloat dy = luma(up) - luma(down);\ncol = vec3(${['abs(dx)', 'abs(dy)', 'length(vec2(dx, dy))'][v.m]} * 4.0);`,
+          code: (v) => `${POST_TOP}
+
+${SCENE_DECL}
+
+${decl('luma')}
+
+${MAIN_START}
+// one step: e.xy = to the right, e.yx = upwards
+vec2 e = vec2(0.006, 0.0);
+// brightness right minus left: finds vertical edges
+float dx = luma(scene(uv + e.xy)) - luma(scene(uv - e.xy));
+// brightness above minus below: finds horizontal edges
+float dy = luma(scene(uv + e.yx)) - luma(scene(uv - e.yx));
+// ${['only the left/right change', 'only the up/down change', 'both: the length of the (dx, dy) gradient'][v.m]}, × 4 to see it
+col = vec3(${['abs(dx)', 'abs(dy)', 'length(vec2(dx, dy))'][v.m]} * 4.0);
+${MAIN_END}`,
         },
         {
           title: 'Sobel: a smarter difference',
           body: `<p>Single-pixel differences are noisy. The <b>Sobel</b> kernel compares a whole column on the left with a column on the right (centre row counts double):</p>
-<pre class="code">Gx: [-1  0  1]      Gy: [ 1  2  1]
+<pre class="math" data-label="The Sobel kernels · not shader code">Gx: [-1  0  1]      Gy: [ 1  2  1]
     [-2  0  2]          [ 0  0  0]
     [-1  0  1]          [-1 -2 -1]</pre>
 <p>Notice: each sums to <b>0</b> → flat areas give 0. Then threshold the strength to get clean lines.</p>`,
           controls: [{ name: 't', label: 'threshold', min: 0, max: 1, step: 0.01, value: 0.3 }],
           shader: (v) => post('float gx = 0.0; float gy = 0.0;\nfor (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){\n  float l = luma(scene(uv + vec2(float(x), float(y)) * 0.005));\n  float wx = float(x) * (y == 0 ? 2.0 : 1.0);\n  float wy = float(y) * (x == 0 ? 2.0 : 1.0);\n  gx += wx * l; gy += wy * l;\n}\nfloat g = length(vec2(gx, gy));\ncol = vec3(step(uT, g));', { uT: v.t }),
-          code: (v) => `float g = length(vec2(gx, gy));   // Sobel strength\ncol = vec3(step(${f(v.t, 2)}, g));  // 1 = edge`,
+          code: (v) => `${POST_TOP}
+
+${SCENE_DECL}
+
+${decl('luma')}
+
+${MAIN_START}
+// Sobel sum for the left/right change, starts at 0
+float gx = 0.0;
+// Sobel sum for the up/down change, starts at 0
+float gy = 0.0;
+// visit the 3×3 neighbours: x and y go −1, 0, +1
+for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+  // brightness of this neighbour (one step = 0.005)
+  float l = luma(scene(uv + vec2(float(x), float(y)) * 0.005));
+  // Gx weight: −1 left, +1 right, doubled on the middle row
+  float wx = float(x) * (y == 0 ? 2.0 : 1.0);
+  // Gy weight: −1 below, +1 above, doubled in the middle column
+  float wy = float(y) * (x == 0 ? 2.0 : 1.0);
+  // add the weighted brightness to the left/right sum
+  gx += wx * l;
+  // and to the up/down sum
+  gy += wy * l;
+}
+// edge strength: length of the (gx, gy) gradient
+float g = length(vec2(gx, gy));
+// 1 (white) = an edge stronger than the threshold, 0 = flat
+col = vec3(step(${f(v.t, 2)}, g));
+${MAIN_END}`,
           quiz: { q: 'Why do edge kernels sum to 0?', options: ['So that flat areas (all samples equal) give 0', 'So the image gets darker', 'To blur the edges'], answer: 0, explain: 'Equal samples × weights summing to 0 → 0. Only differences survive.' },
         },
         {
@@ -668,7 +896,24 @@ col = c * v;</pre>
           body: `<p>Use the edge mask to draw dark lines over the original → a toon / comic look.</p>`,
           controls: [{ name: 'k', label: 'outline strength', min: 0, max: 1, step: 0.05, value: 0.9 }],
           shader: (v) => post('vec2 e = vec2(0.005, 0.0);\nfloat dx = luma(scene(uv + e.xy)) - luma(scene(uv - e.xy));\nfloat dy = luma(scene(uv + e.yx)) - luma(scene(uv - e.yx));\nfloat edge = smoothstep(0.05, 0.15, length(vec2(dx, dy)));\ncol = mix(scene(uv), vec3(0.05), edge * uK);', { uK: v.k }),
-          code: (v) => `float edge = smoothstep(0.05, 0.15, length(vec2(dx, dy)));\ncol = mix(c, vec3(0.05), edge * ${f(v.k, 2)});`,
+          code: (v) => `${POST_TOP}
+
+${SCENE_DECL}
+
+${decl('luma')}
+
+${POST_START}
+// one step: e.xy = to the right, e.yx = upwards
+vec2 e = vec2(0.005, 0.0);
+// brightness right minus left
+float dx = luma(scene(uv + e.xy)) - luma(scene(uv - e.xy));
+// brightness above minus below
+float dy = luma(scene(uv + e.yx)) - luma(scene(uv - e.yx));
+// edge mask: 0 on flat areas → 1 on strong edges, soft in between
+float edge = smoothstep(0.05, 0.15, length(vec2(dx, dy)));
+// paint near-black lines over the original where there's an edge
+col = mix(c, vec3(0.05), edge * ${f(v.k, 2)});
+${MAIN_END}`,
           after: '<div class="tip">💡 In games, outlines usually detect edges in the <b>depth</b> and <b>normal</b> buffers instead of colour: you get clean silhouettes and creases, and no lines inside textures. Unreal: SceneDepth / WorldNormal in a post process material. Unity URP: a Renderer Feature with the depth-normals texture.</div>',
         },
       ],
@@ -749,27 +994,57 @@ col = c * v;</pre>
           body: `<p>Cheap lenses bend red, green and blue light by slightly different amounts, so colours separate at edges. Fake it: read the frame <b>three times</b> at slightly different uv and take one channel from each.</p>`,
           controls: [{ name: 'a', label: 'offset', min: 0, max: 0.03, step: 0.001, value: 0.008 }],
           shader: (v) => post('vec2 o = vec2(uA, 0.0);\ncol.r = scene(uv + o).r;\ncol.g = scene(uv).g;\ncol.b = scene(uv - o).b;', { uA: v.a }),
-          code: (v) => `vec2 o = vec2(${f(v.a, 3)}, 0.0);\ncol.r = texture2D(uScene, uv + o).r;\ncol.g = texture2D(uScene, uv).g;\ncol.b = texture2D(uScene, uv - o).b;`,
+          code: (v) => `${POST_TOP}
+
+${MAIN_START}
+// a small sideways offset
+vec2 o = vec2(${f(v.a, 3)}, 0.0);
+// red comes from a little to the right
+col.r = texture2D(uScene, uv + o).r;
+// green from this exact pixel
+col.g = texture2D(uScene, uv).g;
+// blue from a little to the left
+col.b = texture2D(uScene, uv - o).b;
+${MAIN_END}`,
           after: '<div class="note">Where the image is flat, the three reads agree → no change. Only at edges do the channels disagree → coloured fringes.</div>',
         },
         {
           title: 'Stronger at the edges',
           body: `<p>Real lenses are sharp in the middle and fringe towards the borders. Make the offset point <b>away from the centre</b> and grow with distance:</p>
-<pre class="code">vec2 o = (uv - 0.5) * amount;</pre>`,
+<pre class="math">offset = (uv − 0.5) × amount</pre>`,
           controls: [{ name: 'a', label: 'amount', min: 0, max: 0.1, step: 0.002, value: 0.04 }],
           shader: (v) => post('vec2 o = (uv - 0.5) * uA;\ncol = vec3(scene(uv + o).r, scene(uv).g, scene(uv - o).b);', { uA: v.a }),
-          code: (v) => `vec2 o = (uv - 0.5) * ${f(v.a, 3)};  // 0 at the centre\ncol = vec3(scene(uv + o).r, scene(uv).g, scene(uv - o).b);`,
+          code: (v) => `${POST_TOP}
+
+${SCENE_DECL}
+
+${MAIN_START}
+// offset pointing away from the centre: 0 in the middle, growing outwards
+vec2 o = (uv - 0.5) * ${f(v.a, 3)};
+// red read further out, green in place, blue further in
+col = vec3(scene(uv + o).r, scene(uv).g, scene(uv - o).b);
+${MAIN_END}`,
         },
         {
           title: 'Lens distortion',
           body: `<p>Bend the <b>whole</b> frame: push uv outwards or inwards depending on the distance from the centre squared.</p>
-<pre class="code">vec2 p = uv - 0.5;
-p *= 1.0 + k * dot(p, p);
-vec2 q = p + 0.5;</pre>
+<pre class="math">p = uv − 0.5                       (centre the coordinates)
+p = p × (1 + k × distance²)       (push out or pull in)
+read the frame at p + 0.5         (back to 0..1)</pre>
 <p>k &gt; 0: pixels near the border read from <i>further out</i>, so more of the image is squeezed into the edges and straight lines bulge outwards → <b>barrel</b> (fish-eye, old CRT). k &lt; 0: they read from <i>closer in</i>, lines bend inwards → <b>pincushion</b>.</p>`,
           controls: [{ name: 'k', label: 'k', min: -1.5, max: 1.5, step: 0.05, value: 0.8 }],
           shader: (v) => ({ defs: SCENE, frag: 'vec2 p = uv - 0.5;\np *= 1.0 + uK * dot(p, p);\ncol = scene(p + 0.5);', uniforms: { uK: v.k }, textures: { uScene: { name: 'uvgrid', wrap: 'clamp' } } }),
-          code: (v) => `vec2 p = uv - 0.5;\np *= 1.0 + ${f(v.k, 2)} * dot(p, p);  // ${v.k > 0 ? 'barrel (bulge)' : v.k < 0 ? 'pincushion' : 'none'}\ncol = texture2D(uScene, p + 0.5).rgb;`,
+          code: (v) => `${POST_TOP}
+
+${MAIN_START}
+// centre the coordinates: (0, 0) = middle of the screen
+vec2 p = uv - 0.5;
+// scale by 1 + k × distance² (dot(p, p) = distance²):
+// ${v.k > 0 ? 'k > 0 → read further out near the border: barrel (bulge)' : v.k < 0 ? 'k < 0 → read closer in near the border: pincushion' : 'k = 0 → no change'}
+p *= 1.0 + ${f(v.k, 2)} * dot(p, p);
+// back to 0..1 and read the frame there
+col = texture2D(uScene, p + 0.5).rgb;
+${MAIN_END}`,
           after: '<div class="tip">💡 Shown on a grid so the bending is obvious. VR headsets apply a barrel distortion to cancel the pincushion of their lenses!</div>',
         },
         {
@@ -777,7 +1052,23 @@ vec2 q = p + 0.5;</pre>
           body: `<p>Any uv trick from Textures works on the whole frame. A <b>glitch</b>: shift random horizontal bands sideways using a hash of the band id (noise topic!), changing a few times per second:</p>`,
           controls: [{ name: 'a', label: 'glitch amount', min: 0, max: 0.15, step: 0.005, value: 0.05 }],
           shader: (v) => post('float band = floor(uv.y * 24.0);\nfloat t = floor(uTime * 6.0);\nfloat r = hash(vec2(band, t));\nfloat shift = (r - 0.5) * uA * step(0.7, r);\nvec2 q = uv + vec2(shift, 0.0);\ncol = vec3(scene(q + vec2(uA * 0.1, 0.0)).r, scene(q).g, scene(q).b);', { uA: v.a }),
-          code: (v) => `float band = floor(uv.y * 24.0);        // 24 bands\nfloat r = hash(vec2(band, floor(uTime * 6.0)));\nfloat shift = (r - 0.5) * ${f(v.a, 3)} * step(0.7, r); // ~30% of bands\nvec2 q = uv + vec2(shift, 0.0);`,
+          code: (v) => `${POST_TOP}
+${uniform('float', 'uTime', 'time in seconds')}
+
+${decl('hash')}
+
+${MAIN_START}
+// which of 24 horizontal bands this pixel is in
+float band = floor(uv.y * 24.0);
+// a random 0..1 per band, re-rolled 6 times a second
+float r = hash(vec2(band, floor(uTime * 6.0)));
+// only bands with r above 0.7 (~30%) shift, randomly left or right
+float shift = (r - 0.5) * ${f(v.a, 3)} * step(0.7, r);
+// read the frame from the shifted position
+vec2 q = uv + vec2(shift, 0.0);
+// show the shifted frame
+col = texture2D(uScene, q).rgb;
+${MAIN_END}`,
           quiz: { q: 'Chromatic aberration needs how many reads of the frame per pixel (simple version)?', options: ['3 — one per colour channel', '1', '9'], answer: 0, explain: 'R, G and B each come from a different uv → three reads.' },
         },
       ],
@@ -864,10 +1155,17 @@ vec2 q = p + 0.5;</pre>
         {
           title: 'Step 1: the bright pass',
           body: `<p>Subtract a <b>threshold</b> and clamp at 0: only what's brighter than the threshold survives, and it starts from zero (no hard cut-off edge).</p>
-<pre class="code">vec3 b = max(c - threshold, 0.0);</pre>`,
+<pre class="math">bright = max(colour − threshold, 0)</pre>`,
           controls: [{ name: 't', label: 'threshold', min: 0, max: 1, step: 0.01, value: 0.75 }],
           shader: (v) => post('col = max(scene(uv) - uT, 0.0) / max(1.0 - uT, 0.05);', { uT: v.t }),
-          code: (v) => `vec3 b = max(c - ${f(v.t, 2)}, 0.0);\n// (shown rescaled so it's visible)`,
+          code: (v) => `${POST_TOP}
+
+${POST_START}
+// keep only the light above the threshold, starting from 0
+vec3 b = max(c - ${f(v.t, 2)}, 0.0);
+// demo only: stretch it back to 0..1 so you can see it
+col = b / ${f(Math.max(1 - v.t, 0.05), 2)};
+${MAIN_END}`,
           after: '<div class="note">In a real HDR renderer the sun might be 20.0, not 1.0 — so the threshold is often above 1 and only truly bright things bloom. Our 0..1 photo needs a lower one.</div>',
         },
         {
@@ -875,7 +1173,27 @@ vec2 q = p + 0.5;</pre>
           body: `<p>Blur the bright-pass result <b>a lot</b> — the glow should spread well beyond the bright object. Here: a 5×5 grid of samples (25 reads, already the limit for a phone!) with adjustable spacing.</p>`,
           controls: [{ name: 'r', label: 'blur spacing', min: 0.002, max: 0.04, step: 0.001, value: 0.02 }],
           shader: (v) => post('col = bloomBlur(uv, 0.75, uR) * 4.0;', { uR: v.r }, { defs: BLOOM }),
-          code: (v) => `for (int y = -2; y <= 2; y++)\n  for (int x = -2; x <= 2; x++)\n    s += bright(uv + vec2(x, y) * ${f(v.r, 3)});\nglow = s / 25.0;`,
+          code: (v) => `${POST_TOP}
+
+${SCENE_DECL}
+
+// the bright pass at position p (threshold 0.75)
+vec3 bright(vec2 p) {
+  // light above the threshold, never below 0
+  return max(scene(p) - 0.75, 0.0);
+}
+
+${MAIN_START}
+// running total of the samples
+vec3 s = vec3(0.0);
+// a 5×5 grid around the pixel: x and y go −2..2
+for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+  // add the bright pass at this offset (steps of ${f(v.r, 3)})
+  s += bright(uv + vec2(float(x), float(y)) * ${f(v.r, 3)});
+}
+// the average of the 25 samples is the glow (× 4 so you can see it)
+col = s / 25.0 * 4.0;
+${MAIN_END}`,
           after: '<div class="tip">💡 Engines don\'t do one giant blur. They <b>downsample</b> the bright pass several times (½, ¼, ⅛ …), blur each small level cheaply, then <b>upsample</b> and add them together. Wide glow, few samples.</div>',
         },
         {
@@ -886,7 +1204,15 @@ vec2 q = p + 0.5;</pre>
             { name: 'k', label: 'intensity', min: 0, max: 8, step: 0.1, value: 3 },
           ],
           shader: (v) => post('col = scene(uv) + bloomBlur(uv, uT, 0.02) * uK;', { uT: v.t, uK: v.k }, { defs: BLOOM }),
-          code: (v) => `vec3 glow = blur(max(c - ${f(v.t, 2)}, 0.0));\ncol = c + glow * ${f(v.k, 1)};`,
+          code: (v) => `${POST_TOP}
+${uniform('sampler2D', 'uGlow', `the glow: bright pass (above ${f(v.t, 2)}), blurred by earlier passes`)}
+
+${POST_START}
+// the blurred glow at this pixel
+vec3 glow = texture2D(uGlow, uv).rgb;
+// add it on top as extra light, scaled by the intensity
+col = c + glow * ${f(v.k, 1)};
+${MAIN_END}`,
           after: '<div class="tip">💡 Unity Bloom: <b>Threshold</b>, <b>Intensity</b>, <b>Scatter</b> (spread). Unreal: Bloom Intensity, Threshold, and a "Convolution" mode for fancy lens shapes. Bloom happens <b>before</b> tonemapping, on HDR values.</div>',
           quiz: { q: 'Why is the glow added instead of mixed?', options: ['Glow is extra light on top of the scene', 'Mixing is slower', 'Adding makes it darker'], answer: 0, explain: 'Light adds up. Mixing would darken the original where the glow is dim.' },
         },

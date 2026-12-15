@@ -1,7 +1,23 @@
 // Topic — Transforming space: translate, scale, rotate, order of operations, matrices.
 // Core idea taught throughout: in a fragment shader you never move the picture,
 // you move the COORDINATES you read it with — so the picture moves the opposite way.
-import { tf, q, distinct, f, n, nv, G, vectorPlane, h } from './_kit.js';
+import { tf, q, distinct, f, n, nv, G, vectorPlane, h, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
+
+// ------------------------------------------------------------------ display snippets
+/** A complete, commented fragment snippet: app inputs, optional globals, main() body. */
+const frag = (body, globals = '') => `${FRAG_TOP}\n${globals ? globals + '\n' : ''}\n${MAIN_START}\n${body}\n${MAIN_END}`;
+/** The drawF helper, written out with comments (display only; the real one also draws a faint ruler grid). */
+const DRAWF_DECL = `${uniform('sampler2D', 'uTex', 'the letter-F picture (a texture set by the app)')}
+
+// show the F "paper" where p is inside 0..1, a dark table outside it
+vec3 drawF(vec2 p) {
+  // 1 when p is inside the 0..1 square, 0 outside
+  float inside = step(0.0, p.x) * step(p.x, 1.0) * step(0.0, p.y) * step(p.y, 1.0);
+  // read the picture at p; use dark grey where p is off the paper
+  return mix(vec3(0.07, 0.075, 0.1), texture2D(uTex, clamp(p, 0.0, 1.0)).rgb, inside);
+}`;
+/** Fragment snippet that uses drawF (and optionally rot). */
+const fragF = (body, useRot = false) => frag(body, `${useRot ? decl('rot') + '\n\n' : ''}${DRAWF_DECL}`);
 
 // ------------------------------------------------------------------ shared shader bits
 // drawF(p): shows the letter-F "paper" (the texture) where p is inside 0..1, a dark
@@ -133,11 +149,16 @@ export default {
 <li><b>Rotate:</b> <code>p = rot(a) * p</code> → picture turns <b>clockwise</b> by a. Use <code>rot(-a)</code> to turn it anticlockwise.</li>
 <li><b>Pivot:</b> scaling/rotating happens around (0,0). To use another pivot: <code>p -= pivot; …transform…; p += pivot;</code></li>
 </ul>
-<pre class="code">vec2 p = uv - 0.5;            // pivot = centre
-p = rot(radians(30.0)) * p;   // rotate
-p *= 2.0;                     // zoom out
-p += 0.5;                     // back
-col = texture2D(uTex, p).rgb;</pre>
+<pre class="code">${frag(`// make the centre the pivot: (0, 0) in the middle
+vec2 p = uv - 0.5;
+// turn the coordinates 30° → the picture turns 30° clockwise
+p = rot(radians(30.0)) * p;
+// look at twice as much → the picture looks half as big
+p *= 2.0;
+// move the pivot back to where it was
+p += 0.5;
+// read the texture at the transformed position
+col = texture2D(uTex, p).rgb;`, `${decl('rot')}\n${uniform('sampler2D', 'uTex', 'any picture (a texture from the material)')}`)}</pre>
 <p><b>Order matters</b> when steps don't commute: translate+rotate, translate+scale, non-uniform scale+rotate.</p>
 <p><b>mat2(a, b, c, d)</b>: first column (a, b) = where the x axis goes, second column (c, d) = where the y axis goes. <code>M * v = v.x * col0 + v.y * col1</code>. <code>rot(a) = mat2(cos a, sin a, -sin a, cos a)</code>.</p>`,
   concepts: [
@@ -153,7 +174,10 @@ col = texture2D(uTex, p).rgb;</pre>
 <p>Every pixel asks: <i>"what's on the paper at position <code>p</code>?"</i>. Here <code>p</code> is just <code>uv</code>, so the paper fills the square exactly.</p>
 <p><code>drawF(p)</code> is our little helper: it reads the F texture at <code>p</code> (like <code>texture2D(uTex, p)</code>) and shows a dark table where <code>p</code> falls outside the paper (outside 0..1). The faint lines are a fixed ruler every 0.25.</p>`,
           shader: fSpec('vec2 p = uv;\ncol = drawF(p);'),
-          code: 'vec2 p = uv;      // where should I look on the paper?\ncol = drawF(p);   // look there',
+          code: fragF(`// where should I look on the paper? (here: right where I am)
+vec2 p = uv;
+// look there: this pixel shows the paper at p
+col = drawF(p);`),
         },
         {
           title: 'Subtract an offset',
@@ -161,7 +185,10 @@ col = texture2D(uTex, p).rgb;</pre>
 <p>Drag the slider to a <b>positive</b> offset. Which way does the F go?</p>`,
           controls: [{ name: 'x', label: 'offset.x', min: -0.5, max: 0.5, step: 0.05, value: 0.25 }],
           shader: (v) => fSpec('vec2 p = uv - uOff;\ncol = drawF(p);', { uOff: [v.x, 0] }),
-          code: (v) => `vec2 p = uv - vec2(${f(v.x, 2)}, 0.0);\ncol = drawF(p);`,
+          code: (v) => fragF(`// read the paper at x − ${f(v.x, 2)} instead of right where I am
+vec2 p = uv - vec2(${f(v.x, 2)}, 0.0);
+// show the paper there (so the F appears shifted the other way)
+col = drawF(p);`),
           after: '<div class="note">Minus a <b>positive</b> number moved the F to the <b>right</b> (the positive direction). It feels backwards at first — next slide explains it.</div>',
         },
         {
@@ -187,7 +214,10 @@ col = texture2D(uTex, p).rgb;</pre>
             { name: 'y', label: 'offset.y', min: -0.5, max: 0.5, step: 0.05, value: -0.15 },
           ],
           shader: (v) => fSpec('vec2 p = uv - uOff;\ncol = drawF(p);', { uOff: [v.x, v.y] }),
-          code: (v) => `vec2 p = uv - vec2(${f(v.x, 2)}, ${f(v.y, 2)});\ncol = drawF(p);\n// F moves by (${n(v.x)}, ${n(v.y)})`,
+          code: (v) => fragF(`// subtract where you want it to go: the F moves by (${n(v.x)}, ${n(v.y)})
+vec2 p = uv - vec2(${f(v.x, 2)}, ${f(v.y, 2)});
+// show the paper at the shifted position
+col = drawF(p);`),
         },
         {
           title: 'In real engines',
@@ -310,7 +340,11 @@ col = texture2D(uTex, p).rgb;</pre>
           body: `<p>Now multiply: <code>p = uv * s</code>. Try making <code>s</code> <b>bigger than 1</b>. Does the F grow or shrink?</p>`,
           controls: [{ name: 's', label: 's', min: 0.5, max: 3, step: 0.05, value: 2 }],
           shader: (v) => fSpec('vec2 p = uv * uS;\ncol = drawF(p);', { uS: v.s }),
-          code: (v) => `vec2 p = uv * ${f(v.s, 2)};\ncol = drawF(p);\n// paper now ${n(1 / v.s, 2)} wide on screen`,
+          code: (v) => fragF(`// each pixel covers ${f(v.s, 2)}× as much paper:
+// the paper is now ${n(1 / v.s, 2)} wide on screen
+vec2 p = uv * ${f(v.s, 2)};
+// show the paper there
+col = drawF(p);`),
           after: '<div class="note">Bigger <code>s</code> → <b>smaller</b> F. The paper\'s size on screen is <b>1 / s</b>.</div>',
         },
         {
@@ -335,7 +369,14 @@ col = texture2D(uTex, p).rgb;</pre>
             { spec: (v) => fSpec('vec2 p = uv * uS;\ncol = drawF(p);', { uS: v.s }), label: 'around the corner' },
             { spec: (v) => fSpec('vec2 p = uv - 0.5;\np *= uS;\np += 0.5;\ncol = drawF(p);', { uS: v.s }), label: 'around the centre' },
           ],
-          code: (v) => `vec2 p = uv - 0.5;  // centre → origin\np *= ${f(v.s, 2)};          // zoom\np += 0.5;           // back\ncol = drawF(p);`,
+          code: (v) => fragF(`// move the centre to the origin (0, 0), the point that never moves
+vec2 p = uv - 0.5;
+// zoom around it (bigger number → smaller F)
+p *= ${f(v.s, 2)};
+// move back so the paper lines up with the screen again
+p += 0.5;
+// show the paper there
+col = drawF(p);`),
         },
         {
           title: 'Squash & stretch',
@@ -345,7 +386,14 @@ col = texture2D(uTex, p).rgb;</pre>
             { name: 'y', label: 's.y', min: 0.5, max: 3, step: 0.05, value: 1 },
           ],
           shader: (v) => fSpec('vec2 p = uv - 0.5;\np *= uS;\np += 0.5;\ncol = drawF(p);', { uS: [v.x, v.y] }),
-          code: (v) => `vec2 p = uv - 0.5;\np *= vec2(${f(v.x, 2)}, ${f(v.y, 2)});\np += 0.5;\ncol = drawF(p);`,
+          code: (v) => fragF(`// centre → origin, so we scale around the middle
+vec2 p = uv - 0.5;
+// scale x by ${f(v.x, 2)} and y by ${f(v.y, 2)} (bigger → thinner that way)
+p *= vec2(${f(v.x, 2)}, ${f(v.y, 2)});
+// move back
+p += 0.5;
+// show the paper there
+col = drawF(p);`),
           after: '<div class="tip">💡 A negative scale mirrors: <code>p.x *= -1.0</code> flips left↔right (around the pivot).</div>',
         },
         {
@@ -354,7 +402,10 @@ col = texture2D(uTex, p).rgb;</pre>
 <p><code>uv * 3.0</code> runs 0..3, <code>fract</code> turns that into 0..1, 0..1, 0..1 — three copies per row.</p>`,
           controls: [{ name: 's', label: 'tiles', min: 1, max: 6, step: 1, value: 3 }],
           shader: (v) => fSpec('vec2 p = fract(uv * uS);\ncol = drawF(p);', { uS: v.s }),
-          code: (v) => `vec2 p = fract(uv * ${f(v.s)});\ncol = drawF(p);`,
+          code: (v) => fragF(`// uv × ${v.s} runs 0..${v.s}; fract turns it into 0..1 again and again
+vec2 p = fract(uv * ${f(v.s)});
+// a full copy of the paper in every tile
+col = drawF(p);`),
           after: '<div class="tip">💡 This is exactly what the <b>Tiling</b> input of Shader Graph\'s Tiling And Offset (or a TexCoord node\'s UTiling / VTiling in Unreal) does: multiply the UVs.</div>',
           quiz: { q: '<code>fract(uv * vec2(4.0, 2.0))</code> gives how many copies in total?', options: ['6', '8', '2'], answer: 1, explain: '4 across × 2 up = 8 tiles. Each copy is 4× thinner and 2× shorter.' },
         },
@@ -477,7 +528,13 @@ col = texture2D(uTex, p).rgb;</pre>
             P.arrow(base, '#ffd479', 'v'); P.arrow(r, '#ff9f43', 'rot(a)*v');
             el.append(P.el, h('div.readout', { html: `v        = ${nv(base, 2)}\nrot(a)*v = ${nv(r, 2)}` }));
           },
-          code: (v) => `vec2 r = rot(radians(${f(v.a)})) * v;\n// radians(deg) converts degrees → radians\n// rot(a) = mat2(cos(a), sin(a), -sin(a), cos(a))`,
+          code: (v) => `${decl('rot')}
+
+// ── inside main() ──
+// the yellow arrow
+vec2 v = vec2(1.0, 0.4);
+// turn it ${v.a}° anticlockwise (radians() converts degrees → radians)
+vec2 r = rot(radians(${f(v.a)})) * v;`,
           after: '<div class="tip">💡 GLSL angles are in <b>radians</b>: 180° = π ≈ 3.14. <code>radians(90.0)</code> converts for you. <code>rot()</code> is a helper in this app — in your own shaders you write it yourself (one line, see the cheatsheet).</div>',
         },
         {
@@ -486,7 +543,10 @@ col = texture2D(uTex, p).rgb;</pre>
 <ol><li>It spins around the <b>bottom-left corner</b> (the origin, again).</li><li>A positive angle turns the F <b>clockwise</b>!</li></ol>`,
           controls: [{ name: 'a', label: 'angle (degrees)', min: -90, max: 90, step: 5, value: 20 }],
           shader: (v) => fSpec('vec2 p = rot(uA) * uv;\ncol = drawF(p);', { uA: v.a * DEG }),
-          code: (v) => `vec2 p = rot(radians(${f(v.a)})) * uv;\ncol = drawF(p);`,
+          code: (v) => fragF(`// turn the coordinates ${v.a}° around (0, 0), the bottom-left corner
+vec2 p = rot(radians(${f(v.a)})) * uv;
+// show the paper there (it turns the opposite way: clockwise)
+col = drawF(p);`, true),
         },
         {
           title: 'Why clockwise?',
@@ -508,7 +568,14 @@ col = texture2D(uTex, p).rgb;</pre>
 <div class="analogy">📌 <b>Analogy:</b> stick a pin through the paper and spin it. The pin is the <b>pivot</b>. Moving to the origin is "putting the pin in".</div>`,
           controls: [{ name: 'a', label: 'angle (degrees)', min: -180, max: 180, step: 5, value: 45 }],
           shader: (v) => fSpec('vec2 p = uv - 0.5;\np = rot(uA) * p;\np += 0.5;\ncol = drawF(p);', { uA: v.a * DEG }),
-          code: (v) => `vec2 p = uv - 0.5;             // pin in the centre\np = rot(radians(${f(v.a)})) * p;  // spin\np += 0.5;                      // pin out\ncol = drawF(p);`,
+          code: (v) => fragF(`// pin in the centre: it becomes the origin (0, 0)
+vec2 p = uv - 0.5;
+// spin the coordinates ${v.a}° around the pin
+p = rot(radians(${f(v.a)})) * p;
+// pin out: move back
+p += 0.5;
+// show the paper there
+col = drawF(p);`, true),
         },
         {
           title: 'Any pivot you like',
@@ -519,7 +586,16 @@ col = texture2D(uTex, p).rgb;</pre>
             { name: 'y', label: 'pivot.y', min: 0, max: 1, step: 0.05, value: 0.2 },
           ],
           shader: (v) => fSpec('vec2 p = uv - uPiv;\np = rot(uA) * p;\np += uPiv;\ncol = drawF(p);\ncol = mix(col, vec3(1.0, 0.3, 0.8), 1.0 - smoothstep(0.015, 0.025, length(uv - uPiv)));', { uA: v.a * DEG, uPiv: [v.x, v.y] }),
-          code: (v) => `vec2 pivot = vec2(${f(v.x, 2)}, ${f(v.y, 2)});\nvec2 p = uv - pivot;\np = rot(radians(${f(v.a)})) * p;\np += pivot;\ncol = drawF(p);`,
+          code: (v) => fragF(`// the point to spin around (the pink dot)
+vec2 pivot = vec2(${f(v.x, 2)}, ${f(v.y, 2)});
+// subtract the pivot: it becomes the origin
+vec2 p = uv - pivot;
+// rotate around it
+p = rot(radians(${f(v.a)})) * p;
+// add the pivot back
+p += pivot;
+// show the paper there
+col = drawF(p);`, true),
           after: '<div class="note">The pivot is the one point that never moves. Recipe for ANY transform around a pivot: <b>subtract pivot → transform → add pivot</b>.</div>',
         },
       ],
@@ -636,7 +712,17 @@ col = texture2D(uTex, p).rgb;</pre>
             { spec: (v) => fSpec('vec2 p = uv - 0.5;\np *= vec2(2.0, 1.0);\np = rot(uA) * p;\np += 0.5;\ncol = drawF(p);', { uA: v.a * DEG }), label: 'scale, then rotate' },
             { spec: (v) => fSpec('vec2 p = uv - 0.5;\np = rot(uA) * p;\np *= vec2(2.0, 1.0);\np += 0.5;\ncol = drawF(p);', { uA: v.a * DEG }), label: 'rotate, then scale' },
           ],
-          code: (v) => `// left                       // right\np *= vec2(2.0, 1.0);          p = rot(radians(${f(v.a)})) * p;\np = rot(radians(${f(v.a)})) * p;  p *= vec2(2.0, 1.0);`,
+          code: (v) => fragF(`// centre → origin
+vec2 p = uv - 0.5;
+// LEFT picture: squash x by 2 first…
+p *= vec2(2.0, 1.0);
+// …then rotate
+p = rot(radians(${f(v.a)})) * p;
+// (RIGHT picture: the same two lines, the other way round)
+// move back
+p += 0.5;
+// show the paper there
+col = drawF(p);`, true),
           after: '<p><b>Right:</b> a thin F, neatly tilted. <b>Left:</b> a tilted F that got squashed along the <i>screen\'s</i> x axis, so it looks skewed. Same ingredients, different result. (Why it\'s this way round is explained a few slides later.)</p>',
         },
         {
@@ -660,7 +746,19 @@ col = texture2D(uTex, p).rgb;</pre>
             { spec: (v) => fSpec('vec2 p = uv - 0.5;\np = rot(uA) * p;\np -= vec2(0.25, 0.0);\np *= 2.0;\np += 0.5;\ncol = drawF(p);', { uA: v.a * DEG }), label: 'rotate line first → <b>orbits</b>' },
             { spec: (v) => fSpec('vec2 p = uv - 0.5;\np -= vec2(0.25, 0.0);\np = rot(uA) * p;\np *= 2.0;\np += 0.5;\ncol = drawF(p);', { uA: v.a * DEG }), label: 'move line first → <b>spins in place</b>' },
           ],
-          code: (v) => `// left: orbits the centre\np = rot(radians(${f(v.a)})) * p;\np -= vec2(0.25, 0.0);\n\n// right: sits on the right, spinning\np -= vec2(0.25, 0.0);\np = rot(radians(${f(v.a)})) * p;`,
+          code: (v) => fragF(`// centre → origin
+vec2 p = uv - 0.5;
+// LEFT (orbits the centre): rotate first…
+p = rot(radians(${f(v.a)})) * p;
+// …then move
+p -= vec2(0.25, 0.0);
+// (RIGHT, spins in place on the right: the same two lines swapped)
+// zoom out ×2 so the F fits
+p *= 2.0;
+// move back
+p += 0.5;
+// show the paper there
+col = drawF(p);`, true),
           after: '<p class="small dim">(Both also zoom out ×2 so the F fits.)</p><div class="note">Surprised? Reading top-down, you\'d expect the opposite. The picture does the steps in <b>reverse</b> order — next slide.</div>',
 
         },
@@ -669,7 +767,19 @@ col = texture2D(uTex, p).rgb;</pre>
           body: `<p>Here's the honest truth about the "backwards" feeling. The code transforms the <b>camera</b>. The picture does the <b>inverse</b> — in the <b>reverse order</b>.</p>
 <div class="analogy">🧦 <b>Socks and shoes:</b> you put on socks, then shoes. To undo it you take off shoes first, then socks. Undoing reverses the order.</div>
 <p>So to predict what the <b>picture</b> does, read the transform lines <b>from the bottom up</b>, and flip each one (− becomes +, ×2 becomes ÷2, clockwise ↔ anticlockwise).</p>`,
-          code: 'vec2 p = uv - 0.5;\np = rot(radians(90.0)) * p;  // ③ picture turns 90° clockwise around the centre\np -= vec2(0.25, 0.0);        // ② picture moves right 0.25\np *= 2.0;                    // ① picture shrinks to half size\np += 0.5;\n// read ① → ② → ③: small F, moved right, then swung\n// round the centre → it ends up BELOW the centre',
+          code: fragF(`// centre → origin
+vec2 p = uv - 0.5;
+// ③ picture turns 90° clockwise around the centre
+p = rot(radians(90.0)) * p;
+// ② picture moves right 0.25
+p -= vec2(0.25, 0.0);
+// ① picture shrinks to half size
+p *= 2.0;
+// move back
+p += 0.5;
+// read ① → ② → ③: small F, moved right, then swung
+// round the centre → it ends up BELOW the centre
+col = drawF(p);`, true),
           shader: fSpec('vec2 p = uv - 0.5;\np = rot(radians(90.0)) * p;\np -= vec2(0.25, 0.0);\np *= 2.0;\np += 0.5;\ncol = drawF(p);'),
           after: '<div class="tip">💡 This is the same rule you know from matrices in engines: <code>M = A * B</code> applies B first. Don\'t worry if it takes a while to sink in — the games let you practise until it\'s automatic.</div>',
           quiz: { q: 'Which pair gives the <b>same</b> picture in either order?', options: ['rotate 30° and zoom ×2 (uniform)', 'move right and rotate 30°', 'scale vec2(2,1) and rotate 30°'], answer: 0, explain: 'A uniform zoom looks the same in every direction, so turning before or after makes no difference.' },
@@ -794,13 +904,16 @@ col = texture2D(uTex, p).rgb;</pre>
             { name: 'd', label: 'y axis → y', min: -2, max: 2, step: 0.25, value: 1 },
           ],
           visual: (el, v) => { const P = vectorPlane(2.5, 300); P.clear({ unitCircle: false }); drawSpace(P, [v.a, v.b, v.c, v.d], { ghost: true }); el.append(P.el); },
-          code: (v) => `mat2 M = mat2(${f(v.a, 2)}, ${f(v.b, 2)},   // where x axis goes\n              ${f(v.c, 2)}, ${f(v.d, 2)});  // where y axis goes`,
+          code: (v) => `// a 2×2 matrix, filled column by column:
+// first column  (${f(v.a, 2)}, ${f(v.b, 2)}) = where the x axis arrow goes
+// second column (${f(v.c, 2)}, ${f(v.d, 2)}) = where the y axis arrow goes
+mat2 M = mat2(${f(v.a, 2)}, ${f(v.b, 2)}, ${f(v.c, 2)}, ${f(v.d, 2)});`,
           after: '<div class="note">GLSL fills a mat2 <b>column by column</b>. Column 0 = new x axis, column 1 = new y axis. That\'s the whole secret.</div>',
         },
         {
           title: 'Multiplying = following the axes',
           body: `<p><code>M * v</code> means: walk <b>v.x steps along the new x arrow</b>, then <b>v.y steps along the new y arrow</b>.</p>
-<pre class="code">M * v = v.x * column0 + v.y * column1</pre>
+<pre class="math">M × v = v.x × column0 + v.y × column1</pre>
 <p>Move the sliders for <code>v</code> and watch the walk.</p>`,
           controls: [
             { name: 'x', label: 'v.x', min: -2, max: 2, step: 0.25, value: 1 },
@@ -840,7 +953,14 @@ col = texture2D(uTex, p).rgb;</pre>
 <p>Shear example — the picture leans the <b>opposite</b> way of k:</p>`,
           controls: [{ name: 'k', label: 'shear k', min: -1, max: 1, step: 0.05, value: 0.5 }],
           shader: (v) => fSpec('vec2 p = uv - 0.5;\np = mat2(1.0, 0.0, uK, 1.0) * p;\np += 0.5;\ncol = drawF(p);', { uK: v.k }),
-          code: (v) => `vec2 p = uv - 0.5;\np = mat2(1.0, 0.0, ${f(v.k, 2)}, 1.0) * p;\np += 0.5;\ncol = drawF(p);`,
+          code: (v) => fragF(`// centre → origin
+vec2 p = uv - 0.5;
+// shear: x axis stays (1, 0), y axis leans to (${f(v.k, 2)}, 1)
+p = mat2(1.0, 0.0, ${f(v.k, 2)}, 1.0) * p;
+// move back
+p += 0.5;
+// show the paper there (it leans the opposite way)
+col = drawF(p);`),
           after: '<div class="tip">💡 In the vertex shader it\'s the other way: there you transform <b>positions</b> (the object itself), so the matrix moves the shape exactly as the arrows show. Model/view/projection matrices work like that.</div>',
         },
         {
@@ -848,7 +968,15 @@ col = texture2D(uTex, p).rgb;</pre>
           body: `<p>Two matrices can be multiplied into one: <code>M = A * B</code>. Then <code>M * p = A * (B * p)</code> — <b>B acts first</b> (it's closest to p).</p>
 <p>That's why game engines pre-multiply scale, rotation and more into a single matrix: one multiply per vertex instead of many.</p>
 <div class="note">Rotation and scale fit in a mat2. Moving (translation) doesn't — for that engines use a mat3 (2D) or mat4 (3D) with an extra "1" component. That's why world matrices are 4×4.</div>`,
-          code: 'mat2 A = rot(radians(90.0));\nmat2 B = mat2(2.0, 0.0, 0.0, 1.0);\nvec2 r = A * B * vec2(1.0, 0.0);\n// B first: (1,0) → (2,0); then A turns it: (0,2)',
+          code: `${decl('rot')}
+
+// ── inside main() ──
+// A: turn 90° anticlockwise
+mat2 A = rot(radians(90.0));
+// B: stretch x by 2
+mat2 B = mat2(2.0, 0.0, 0.0, 1.0);
+// B acts first: (1, 0) → (2, 0); then A turns it → (0, 2)
+vec2 r = A * B * vec2(1.0, 0.0);`,
           quiz: { q: 'In <code>A * B * v</code>, which matrix is applied to v first?', options: ['B', 'A', 'Both at once, order never matters'], answer: 0, explain: 'The one nearest to v. Matrix order matters just like line order does.' },
         },
       ],

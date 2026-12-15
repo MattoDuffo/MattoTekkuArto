@@ -56,7 +56,7 @@ export default {
         {
           title: 'The pixel bill',
           body: `<p>A fragment shader runs once per covered pixel. So the GPU time it takes is roughly:</p>
-<pre class="code">time ≈ cost per pixel × number of pixels shaded</pre>
+<pre class="math">time ≈ cost per pixel × number of pixels shaded</pre>
 <div class="analogy">🖌️ <b>Analogy:</b> painting a house. Time = (how long one square metre takes) × (how many square metres). A fancier paint technique <i>or</i> a bigger wall both make the job longer.</div>
 <p>An iPhone 12 screen is 2532 × 1170 ≈ <b>${MPX.toFixed(2)} million pixels</b>. At 60 fps you get <b>16.7 ms</b> per frame for everything.</p>`,
         },
@@ -160,7 +160,8 @@ export default {
             { name: 'r', label: 'particle radius', min: 0.05, max: 0.35, step: 0.01, value: 0.18 },
           ],
           shader: (v) => ({ frag: HEAT_FRAG, uniforms: { uN: v.n, uR: v.r } }),
-          code: (v) => `area of one particle ≈ π × ${n(v.r, 2)}² = ${(Math.PI * v.r * v.r).toFixed(3)} of the image\naverage overdraw ≈ ${v.n} × ${(Math.PI * v.r * v.r).toFixed(3)} ≈ ${(v.n * Math.PI * v.r * v.r).toFixed(2)} layers`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `area of one particle ≈ π × ${n(v.r, 2)}² = ${(Math.PI * v.r * v.r).toFixed(3)} of the image\naverage overdraw ≈ ${v.n} × ${(Math.PI * v.r * v.r).toFixed(3)} ≈ ${(v.n * Math.PI * v.r * v.r).toFixed(2)} layers`,
           after: '<div class="note">Total cost ≈ number of particles × pixels per particle. Big, screen-filling particles are the classic mobile frame-rate killer.</div>',
         },
         {
@@ -387,7 +388,8 @@ if (divergent) col = mix(col, vec3(1.0, 0.15, 0.2), 0.55);
 else col *= 0.6;
 vec2 g = abs(fract(uv * uG + 0.5) - 0.5);
 if (min(g.x, g.y) < 0.04) col = vec3(0.08);`, uniforms: { uR: v.r, uG: v.g } }),
-          code: (v) => {
+          mathLabel: '✏️ Counting the groups · not shader code',
+          math: (v) => {
             let div = 0; const G = v.g;
             for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
               const c0 = [x / G, y / G], c1 = [(x + 1) / G, (y + 1) / G];
@@ -524,7 +526,8 @@ if (min(g.x, g.y) < 0.04) col = vec3(0.08);`, uniforms: { uR: v.r, uG: v.g } }),
             { spec: (v) => ({ frag: 'float x = uOff + uv.x * 4.0;\ncol = vec3(fract(x)) * vec3(0.4, 0.8, 1.0);', uniforms: { uOff: v.o } }), label: 'highp (32-bit)' },
             { spec: (v) => ({ defs: HALF_DEFS, frag: 'float x = toHalf(uOff + uv.x * 4.0);  // simulated 16-bit\ncol = vec3(fract(x)) * vec3(1.0, 0.7, 0.4);', uniforms: { uOff: v.o } }), label: 'mediump / half (16-bit)' },
           ],
-          code: (v) => `near x = ${v.o + 2}: 16-bit step = ${n(halfStep(Math.max(1, v.o + 2)), 5)}\n→ fract() can only take ${Math.max(1, Math.round(1 / halfStep(Math.max(1, v.o + 2))))} different value(s)`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `near x = ${v.o + 2}: 16-bit step = ${n(halfStep(Math.max(1, v.o + 2)), 5)}\n→ fract() can only take ${Math.max(1, Math.round(1 / halfStep(Math.max(1, v.o + 2))))} different value(s)`,
           after: '<div class="note">Same thing happens with <b>time</b>: <code>sin(uTime)</code> in half precision gets choppy after a few minutes of play, because uTime is large.</div>',
         },
         {
@@ -604,10 +607,22 @@ if (min(g.x, g.y) < 0.04) col = vec3(0.08);`, uniforms: { uR: v.r, uG: v.g } }),
 <li><b>Vertex shader</b>: once per vertex (thousands).</li>
 <li><b>Fragment shader</b>: once per pixel (millions).</li></ul>
 <p>If a value is the same for the whole object, compute it <b>once</b> on the CPU and pass a uniform. If it changes smoothly across the surface, the vertex shader may be enough.</p>
-<pre class="code">// ❌ per pixel, but identical for every pixel:
-col = base * (uSunColor * uSunIntensity * 0.5);
-// ✅ precompute uLight = uSunColor * uSunIntensity * 0.5 on the CPU
-col = base * uLight;</pre>
+<pre class="code">// ── at the top of the fragment shader ──
+// the surface colour (a material setting)
+uniform vec3 uBase;
+// the sun's colour (set by the game)
+uniform vec3 uSunColor;
+// the sun's brightness (set by the game)
+uniform float uSunIntensity;
+// ✅ the same light, worked out ONCE on the CPU:
+// uLight = uSunColor × uSunIntensity × 0.5
+uniform vec3 uLight;
+
+// ── inside main() ──
+// ❌ per pixel, but identical for every pixel: millions of repeats
+vec3 slow = uBase * (uSunColor * uSunIntensity * 0.5);
+// ✅ same colour, just one multiply per pixel
+vec3 fast = uBase * uLight;</pre>
 <div class="note">Shader compilers can fold <i>constants</i>, but they can't know your uniforms are "the same all frame" — so do it yourself.</div>`,
         },
         {
@@ -627,14 +642,16 @@ col = base * uLight;</pre>
 <p>Same terrain at different LOD levels:</p>`,
           controls: [{ name: 'l', label: 'LOD level', min: 0, max: 4, step: 1, value: 1 }],
           shader: (v) => ({ mesh: 'plane', wire: true, vert: 'float res = 64.0 / exp2(uLod);\nvec2 g = floor(uv * res + 0.5) / res;\npos = vec3(g.x * 2.0 - 1.0, 0.0, -(g.y * 2.0 - 1.0));\npos.y = 0.6 * (fbm(g * 3.0 + 1.0) - 0.5);', frag: 'col = mix(vec3(0.3, 0.6, 0.3), vec3(0.9), saturate(P.y * 2.0 + 0.5));', uniforms: { uLod: v.l }, camera: { pitch: 0.6, dist: 3.2 } }),
-          code: (v) => { const r = 64 / Math.pow(2, v.l); return `LOD ${v.l}: ${r}×${r} quads → ${(r + 1) * (r + 1)} vertices (${Math.round(((r + 1) * (r + 1)) / 4225 * 100)}% of LOD 0)`; },
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => { const r = 64 / Math.pow(2, v.l); return `LOD ${v.l}: ${r}×${r} quads → ${(r + 1) * (r + 1)} vertices (${Math.round(((r + 1) * (r + 1)) / 4225 * 100)}% of LOD 0)`; },
         },
         {
           title: 'Shader variants & keywords',
           body: `<p>Engines let you switch features on/off at <b>compile time</b> with keywords (<code>#ifdef NORMALMAP</code>). Each combination is a <b>separate compiled shader</b> — a variant. Static branches cost nothing at runtime, but:</p>
 <p><b>Every on/off keyword doubles the number of variants.</b></p>`,
           controls: [{ name: 'k', label: 'on/off keywords', min: 0, max: 14, step: 1, value: 6 }],
-          code: (v) => `variants = 2^${v.k} = ${Math.pow(2, v.k).toLocaleString('en-US')}\n× shader passes × platforms…\n→ build time, memory, and hitches when a variant compiles at runtime`,
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => `variants = 2^${v.k} = ${Math.pow(2, v.k).toLocaleString('en-US')}\n× shader passes × platforms…\n→ build time, memory, and hitches when a variant compiles at runtime`,
           after: '<div class="tip">Unity: <code>shader_feature</code> (only variants used by materials are built) vs <code>multi_compile</code> (all are built). Strip unused ones. Unreal: <i>Static Switch Parameters</i> create permutations the same way; prefer dynamic (uniform) switches for rarely-varying features when the cost is small.</div>',
           quiz: { q: 'Adding one more on/off keyword to a shader with 32 variants gives…', options: ['64 variants', '33 variants', '32 variants'], answer: 0, explain: 'Each existing variant now exists with and without the new keyword.' },
         },

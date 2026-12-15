@@ -1,6 +1,20 @@
 // Topic — Vector maths for shaders: arrows vs points, length/normalize, dot, cross,
 // reflect, projections. Heavy use of the drag-the-arrow (vector) engine.
-import { tf, q, distinct, f, n, nv, G, vectorPlane, h } from './_kit.js';
+import { tf, q, distinct, f, n, nv, G, vectorPlane, h, FRAG_TOP, MAIN_START, MAIN_END, uniform } from './_kit.js';
+
+/** Display-only context for 3D-mesh snippets: what the app's mesh fragment shader starts with. */
+const MESH_TOP = `// ── at the top of the fragment shader ──
+// the surface normal, sent by the vertex shader
+varying vec3 vNormal;
+// this pixel's position in the world, sent by the vertex shader
+varying vec3 vWorld;`;
+const MESH_START = `// ── inside main() ──
+// unit normal (blending between vertices shortens it, so re-normalize)
+vec3 N = normalize(vNormal);
+// short name for this pixel's world position
+vec3 P = vWorld;`;
+const CAM = uniform('vec3', 'uCamPos', 'camera position in the world (set by the app)');
+const LIGHT = uniform('vec3', 'uLightDir', 'unit direction towards the light (set by the app)');
 
 const r2 = (x) => +(+x).toFixed(3);
 const DEG = Math.PI / 180;
@@ -72,7 +86,12 @@ export default {
         {
           title: 'B − A: the arrow from A to B',
           body: `<p>Subtracting two points gives the arrow that goes <b>from the first to the second</b>:</p>
-<pre class="code">vec2 d = B - A;   // "how do I get from A to B?"</pre>
+<pre class="code">// point A: where we start
+vec2 A = vec2(-1.0, -0.5);
+// point B: where we want to go
+vec2 B = vec2(1.0, 0.75);
+// "how do I get from A to B?" → tip minus tail
+vec2 d = B - A;</pre>
 <p>Rule to remember: <b>tip minus tail</b> (destination minus start).</p>`,
           controls: [
             { name: 'ax', label: 'A.x', min: -1.5, max: 1.5, step: 0.25, value: -1 },
@@ -114,7 +133,16 @@ export default {
             { name: 'y', label: 'pixel uv.y', min: 0, max: 1, step: 0.05, value: 0.3 },
           ],
           shader: (v) => ({ frag: 'vec2 d = uv - 0.5;\ncol = vec3(max(d * 2.0, 0.0), 0.0);\nfloat s = sdSegment(uv, vec2(0.5), uP);\ncol = mix(col, vec3(1.0, 0.48, 0.7), 1.0 - smoothstep(0.004, 0.009, s));\ncol = mix(col, vec3(1.0), 1.0 - smoothstep(0.012, 0.02, length(uv - uP)));', uniforms: { uP: [v.x, v.y] } }),
-          code: (v) => `vec2 d = uv - 0.5;\n// at uv ${nv([v.x, v.y])}: d = ${nv([v.x - 0.5, v.y - 0.5])}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// arrow from the centre (0.5, 0.5) to this pixel
+// e.g. at uv ${nv([v.x, v.y])}: d = ${nv([v.x - 0.5, v.y - 0.5])}
+vec2 d = uv - 0.5;
+// show d.x as red, d.y as green (×2 to fill 0..1;
+// max() turns negative parts black)
+col = vec3(max(d * 2.0, 0.0), 0.0);
+${MAIN_END}`,
         },
       ],
       games: [
@@ -214,7 +242,7 @@ export default {
         {
           title: 'Length = Pythagoras',
           body: `<p>An arrow (x, y) is the long side of a right triangle with sides x and y. So:</p>
-<pre class="code">length(v) = sqrt(v.x * v.x + v.y * v.y)</pre>
+<pre class="math">length(v) = √(v.x² + v.y²)</pre>
 <p>(In 3D just add <code>+ v.z * v.z</code>.) Drag the sliders — try (0.6, 0.8) or (1.2, 0.5).</p>`,
           controls: [
             { name: 'x', label: 'v.x', min: -1.5, max: 1.5, step: 0.1, value: 1.2 },
@@ -231,7 +259,7 @@ export default {
           title: 'Unit vectors',
           body: `<p>A vector with length exactly <b>1</b> is a <b>unit vector</b>. Its tip lies on the dashed circle of radius 1.</p>
 <p><code>normalize(v)</code> keeps the direction and sets the length to 1: it divides by the length.</p>
-<pre class="code">normalize(v) = v / length(v)</pre>`,
+<pre class="math">normalize(v) = v ÷ length(v)</pre>`,
           controls: [
             { name: 'x', label: 'v.x', min: -1.8, max: 1.8, step: 0.1, value: 1.6 },
             { name: 'y', label: 'v.y', min: -1.8, max: 1.8, step: 0.1, value: 1.2 },
@@ -252,7 +280,15 @@ export default {
             { spec: (v) => ({ frag: 'vec4 s = sphereNormal(uv);\nvec3 L = vec3(0.6, 0.5, 0.62) * uK;\ncol = vec3(max(dot(s.xyz, L), 0.0)) * s.w;', uniforms: { uK: v.k } }), label: 'raw L ❌' },
             { spec: (v) => ({ frag: 'vec4 s = sphereNormal(uv);\nvec3 L = normalize(vec3(0.6, 0.5, 0.62) * uK);\ncol = vec3(max(dot(s.xyz, L), 0.0)) * s.w;', uniforms: { uK: v.k } }), label: 'normalize(L) ✅' },
           ],
-          code: (v) => `vec3 L = vec3(0.6, 0.5, 0.62) * ${f(v.k, 1)};  // length ≈ ${n(v.k, 2)}\nfloat diffuse = max(dot(N, normalize(L)), 0.0);`,
+          code: (v) => `${MESH_TOP}
+
+${MESH_START}
+// a light direction that is NOT length 1 (length ≈ ${n(v.k, 2)})
+vec3 L = vec3(0.6, 0.5, 0.62) * ${f(v.k, 1)};
+// normalize(L) makes it length 1, so this stays 0..1
+float diffuse = max(dot(N, normalize(L)), 0.0);
+// show the result as grey
+gl_FragColor = vec4(vec3(diffuse), 1.0);`,
           after: '<div class="tip">💡 Normals coming from the vertex shader get <b>interpolated</b> across the triangle, which makes them slightly shorter than 1. That\'s why fragment shaders call <code>normalize(vNormal)</code> again.</div>',
         },
         {
@@ -260,7 +296,16 @@ export default {
           body: `<p><code>length(uv - centre)</code> is the distance from the centre to the pixel. You already used it for circles! And <code>distance(a, b)</code> is just <code>length(b - a)</code>.</p>`,
           controls: [{ name: 'r', label: 'radius', min: 0.05, max: 0.5, step: 0.01, value: 0.3 }],
           shader: (v) => ({ frag: 'float d = length(uv - 0.5);\ncol = vec3(fract(d * 10.0) * 0.3);\ncol = mix(col, vec3(1.0, 0.83, 0.47), step(d, uR));', uniforms: { uR: v.r } }),
-          code: (v) => `float d = length(uv - 0.5);    // distance to centre\nif (d < ${f(v.r, 2)}) col = yellow;   // inside the circle`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// distance from the centre (0.5, 0.5) to this pixel
+float d = length(uv - 0.5);
+// the colour for the inside of the circle
+vec3 yellow = vec3(1.0, 0.83, 0.47);
+// closer than the radius → inside the circle
+if (d < ${f(v.r, 2)}) col = yellow;
+${MAIN_END}`,
           quiz: { q: 'What is <code>length(vec2(0.3, 0.4))</code>?', options: ['0.7', '0.5', '0.25'], answer: 1, explain: 'sqrt(0.09 + 0.16) = sqrt(0.25) = 0.5. (A 3-4-5 triangle, scaled down.)' },
         },
       ],
@@ -369,7 +414,7 @@ export default {
         {
           title: 'Multiply and add',
           body: `<p>The recipe is simple: multiply matching parts, add them up.</p>
-<pre class="code">dot(a, b) = a.x * b.x + a.y * b.y</pre>
+<pre class="math">dot(a, b) = a.x × b.x + a.y × b.y</pre>
 <p>The result is a single number (not a vector). But what does it <i>mean</i>? Turn b around and watch the number:</p>`,
           controls: [{ name: 'a', label: 'angle of b (degrees)', min: 0, max: 360, step: 5, value: 40 }],
           visual: plane(1.6, (P, v) => {
@@ -414,11 +459,19 @@ export default {
         {
           title: 'Lighting is a dot product',
           body: `<p>The most famous dot product in graphics: <b>diffuse (Lambert) lighting</b>.</p>
-<pre class="code">float diffuse = max(dot(N, L), 0.0);</pre>
+<pre class="math">diffuse = max(dot(N, L), 0)</pre>
 <p>N = the surface normal (which way the surface faces), L = the direction <b>towards</b> the light, both unit length. Facing the light → 1 (bright). Side-on → 0. Facing away → negative, clamped to 0 (dark).</p>`,
           controls: [{ name: 'a', label: 'light angle (degrees)', min: -180, max: 180, step: 5, value: 40 }],
           shader: (v) => ({ frag: 'vec4 s = sphereNormal(uv);\nvec3 L = normalize(vec3(cos(uA), sin(uA), 0.6));\nfloat d = max(dot(s.xyz, L), 0.0);\ncol = mix(vec3(0.05), vec3(1.0, 0.85, 0.6) * d, s.w);', uniforms: { uA: v.a * DEG } }),
-          code: (v) => `vec3 L = normalize(vec3(cos(${f(v.a * DEG, 2)}), sin(${f(v.a * DEG, 2)}), 0.6));\nfloat diffuse = max(dot(N, L), 0.0);`,
+          code: (v) => `${MESH_TOP}
+
+${MESH_START}
+// unit arrow towards the light, turned by the slider angle
+vec3 L = normalize(vec3(cos(${f(v.a * DEG, 2)}), sin(${f(v.a * DEG, 2)}), 0.6));
+// facing the light → 1, side-on → 0, facing away → clamped to 0
+float diffuse = max(dot(N, L), 0.0);
+// show the result as grey
+gl_FragColor = vec4(vec3(diffuse), 1.0);`,
           quiz: { q: 'A surface faces exactly away from the light. <code>dot(N, L)</code> = ?', options: ['1', '0', '−1'], answer: 2, explain: 'Opposite directions → −1. That\'s why we clamp with max(…, 0.0).' },
         },
         {
@@ -426,7 +479,20 @@ export default {
           body: `<p>Often you don't need the exact number, only the <b>sign</b>:</p>
 <ul><li><code>dot(toEnemy, forward) > 0</code> → the enemy is in front of me</li><li><code>dot(N, V) &lt; 0</code> → we're looking at the back of the surface</li><li><code>1.0 - dot(N, V)</code> → bright at the edges of a sphere: <b>fresnel / rim light</b></li></ul>`,
           shader: { frag: 'vec4 s = sphereNormal(uv);\nfloat rim = 1.0 - max(dot(s.xyz, vec3(0.0, 0.0, 1.0)), 0.0);\ncol = mix(vec3(0.03), vec3(0.2, 0.7, 1.0) * pow(rim, 2.0) * 1.5, s.w);' },
-          code: 'float rim = 1.0 - max(dot(N, V), 0.0);  // V = towards the camera\ncol = rimColour * pow(rim, 2.0);',
+          code: `${MESH_TOP}
+${CAM}
+
+${MESH_START}
+// V: unit arrow from this point towards the camera
+vec3 V = normalize(uCamPos - P);
+// 0 where the surface faces us, 1 at the silhouette edge
+float rim = 1.0 - max(dot(N, V), 0.0);
+// the rim light's colour (light blue)
+vec3 rimColour = vec3(0.2, 0.7, 1.0);
+// squaring keeps the glow close to the edge
+vec3 col = rimColour * pow(rim, 2.0);
+// send the colour to the screen
+gl_FragColor = vec4(col, 1.0);`,
         },
       ],
       games: [
@@ -534,7 +600,10 @@ export default {
 <ul><li><code>cross(x, y) = z</code></li><li><code>cross(y, z) = x</code></li><li><code>cross(z, x) = y</code></li></ul>
 <p>Swap the order and it flips: <code>cross(b, a) = -cross(a, b)</code>.</p>
 <div class="tip">💡 Unity uses a left-handed world, Unreal a left-handed one with z up; the <i>formula</i> is the same everywhere, only how the axes are drawn changes. If a normal comes out backwards, swap the cross order.</div>`,
-          code: 'cross(vec3(1,0,0), vec3(0,1,0)) == vec3(0,0,1)   // x × y = z\ncross(vec3(0,1,0), vec3(1,0,0)) == vec3(0,0,-1)  // y × x = −z',
+          code: `// x × y = z → c1 is (0, 0, 1)
+vec3 c1 = cross(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0));
+// same arrows, swapped order: y × x = −z → c2 is (0, 0, −1)
+vec3 c2 = cross(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0));`,
           quiz: { q: '<code>cross(vec3(0,0,1), vec3(1,0,0))</code> = ?', options: ['(0, −1, 0)', '(0, 1, 0)', '(1, 0, 0)'], answer: 1, explain: 'z × x = y (the cycle x→y→z→x). Going forward around the cycle is positive.' },
         },
         {
@@ -555,7 +624,19 @@ export default {
 <li><b>Tangent space</b>: the bitangent is <code>cross(N, T)</code> — you get the third axis from the other two (normal mapping!).</li>
 <li><b>Camera basis</b>: right = <code>cross(forward, up)</code>.</li></ul>
 <div class="note">dot gives a <b>number</b> (how aligned). cross gives a <b>vector</b> (perpendicular). Different jobs!</div>`,
-          code: 'vec3 e1 = B - A;\nvec3 e2 = C - A;\nvec3 faceN = normalize(cross(e1, e2));',
+          code: `// the triangle's three corners (example values)
+// corner A
+vec3 A = vec3(0.0, 0.0, 0.0);
+// corner B
+vec3 B = vec3(1.0, 0.0, 0.0);
+// corner C
+vec3 C = vec3(0.0, 1.0, 0.0);
+// edge 1: the arrow from A to B
+vec3 e1 = B - A;
+// edge 2: the arrow from A to C
+vec3 e2 = C - A;
+// perpendicular to both edges = the face normal, made length 1
+vec3 faceN = normalize(cross(e1, e2));`,
         },
       ],
       games: [
@@ -671,7 +752,7 @@ export default {
         },
         {
           title: 'The formula, piece by piece',
-          body: `<pre class="code">R = I - 2.0 * dot(N, I) * N</pre>
+          body: `<pre class="math">R = I − 2 × dot(N, I) × N</pre>
 <ol><li><code>dot(N, I)</code>: how much of I goes <b>into</b> the surface (negative, because I points against N).</li>
 <li><code>dot(N, I) * N</code>: that "into the wall" part as an arrow.</li>
 <li>Subtract it <b>twice</b>: once cancels the into-the-wall motion, the second time sends it back out. The sideways part is untouched.</li></ol>
@@ -701,7 +782,29 @@ export default {
           body: `<p>Reflect the <b>view direction</b> about the normal and you know where a mirror-like surface "looks". Use it to read a sky colour or an environment map — instant chrome. The same R is used for specular highlights.</p>`,
           controls: [{ name: 'h', label: 'horizon height', min: -0.5, max: 0.5, step: 0.05, value: 0 }],
           shader: (v) => ({ frag: 'vec4 s = sphereNormal(uv);\nvec3 V = vec3(0.0, 0.0, -1.0);   // looking into the screen\nvec3 R = reflect(V, s.xyz);\nvec3 sky = mix(vec3(0.35, 0.25, 0.15), vec3(0.3, 0.6, 1.0), smoothstep(uH - 0.05, uH + 0.05, R.y));\nsky += vec3(1.0) * pow(max(dot(R, normalize(vec3(0.5, 0.6, 0.6))), 0.0), 40.0);\ncol = mix(vec3(0.05), sky, s.w);', uniforms: { uH: v.h } }),
-          code: 'vec3 R = reflect(V, N);              // V = camera → surface\nvec3 env = skyColour(R);             // look up the world in that direction\nfloat spec = pow(max(dot(R, L), 0.0), 40.0);  // highlight',
+          code: `${MESH_TOP}
+${CAM}
+${LIGHT}
+
+// a simple sky: brown below the horizon, blue above
+vec3 skyColour(vec3 dir) {
+  // 0 looking down, 1 looking up, soft edge at the horizon
+  float up = smoothstep(-0.05, 0.05, dir.y);
+  // blend ground colour → sky colour
+  return mix(vec3(0.35, 0.25, 0.15), vec3(0.3, 0.6, 1.0), up);
+}
+
+${MESH_START}
+// V: unit arrow from the camera to this point
+vec3 V = normalize(P - uCamPos);
+// bounce the view ray off the surface: where the mirror "looks"
+vec3 R = reflect(V, N);
+// look up the world in that direction
+vec3 env = skyColour(R);
+// a tight highlight where R points at the light
+float spec = pow(max(dot(R, uLightDir), 0.0), 40.0);
+// reflection + highlight
+gl_FragColor = vec4(env + spec, 1.0);`,
         },
       ],
       games: [
@@ -778,7 +881,17 @@ export default {
 <p><code>uv.x</code> is actually just <code>dot(uv, vec2(1, 0))</code>!</p>`,
           controls: [{ name: 'a', label: 'direction angle (degrees)', min: 0, max: 360, step: 5, value: 30 }],
           shader: (v) => ({ frag: 'vec2 dir = vec2(cos(uA), sin(uA));\nfloat g = dot(uv - 0.5, dir) + 0.5;\ncol = vec3(g);\nfloat s = sdSegment(uv, vec2(0.5), vec2(0.5) + dir * 0.3);\ncol = mix(col, vec3(1.0, 0.3, 0.5), 1.0 - smoothstep(0.006, 0.012, s));', uniforms: { uA: v.a * DEG } }),
-          code: (v) => `vec2 dir = vec2(${f(Math.cos(v.a * DEG), 2)}, ${f(Math.sin(v.a * DEG), 2)});  // ${v.a}°\nfloat g = dot(uv - 0.5, dir) + 0.5;\ncol = vec3(g);   // brighter along dir (pink)`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// unit arrow pointing at ${v.a}° (the pink arrow)
+vec2 dir = vec2(${f(Math.cos(v.a * DEG), 2)}, ${f(Math.sin(v.a * DEG), 2)});
+// how far along dir this pixel is, measured from the centre;
+// + 0.5 makes the centre mid-grey
+float g = dot(uv - 0.5, dir) + 0.5;
+// show it as grey: brighter the further along dir
+col = vec3(g);
+${MAIN_END}`,
           after: '<div class="note">The gradient always gets brighter in the direction the arrow points. We subtract 0.5 so it\'s centred, then add 0.5 back so the middle is grey.</div>',
         },
         {
@@ -789,24 +902,52 @@ export default {
             { name: 't', label: 'threshold (wipe)', min: -0.6, max: 0.6, step: 0.02, value: 0.1 },
           ],
           shader: (v) => ({ frag: 'vec2 dir = vec2(cos(uA), sin(uA));\nfloat d = dot(uv - 0.5, dir);\ncol = mix(vec3(0.15, 0.2, 0.4), vec3(1.0, 0.75, 0.3), step(uT, d));', uniforms: { uA: v.a * DEG, uT: v.t } }),
-          code: (v) => `float d = dot(uv - 0.5, dir);\ncol = mix(blue, orange, step(${f(v.t, 2)}, d));`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// unit arrow pointing at ${v.a}°
+vec2 dir = vec2(${f(Math.cos(v.a * DEG), 2)}, ${f(Math.sin(v.a * DEG), 2)});
+// how far along dir this pixel is, measured from the centre
+float d = dot(uv - 0.5, dir);
+// colour on the "before" side of the line
+vec3 blue = vec3(0.15, 0.2, 0.4);
+// colour on the "after" side of the line
+vec3 orange = vec3(1.0, 0.75, 0.3);
+// past the threshold → orange, before it → blue
+col = mix(blue, orange, step(${f(v.t, 2)}, d));
+${MAIN_END}`,
           after: '<div class="tip">💡 This is how many transitions and "dissolve along a direction" effects work. In 3D, <code>dot(worldPos, dir)</code> gives a world-space gradient (e.g. a height fade with dir = up).</div>',
         },
         {
           title: 'Stripes at any angle',
           body: `<p>Feed the projection into a repeating function and you get stripes perpendicular to <code>dir</code>:</p>
-<pre class="code">float s = fract(dot(uv, dir) * count);</pre>`,
+<pre class="math">stripe = fract(dot(uv, dir) × count)</pre>`,
           controls: [
             { name: 'a', label: 'angle (degrees)', min: 0, max: 180, step: 5, value: 45 },
             { name: 'c', label: 'count', min: 2, max: 20, step: 1, value: 8 },
           ],
           shader: (v) => ({ frag: 'vec2 dir = vec2(cos(uA), sin(uA));\nfloat s = step(0.5, fract(dot(uv, dir) * uC));\ncol = mix(vec3(0.1), vec3(0.4, 0.8, 1.0), s);', uniforms: { uA: v.a * DEG, uC: v.c } }),
-          code: (v) => `vec2 dir = vec2(cos(radians(${f(v.a)})), sin(radians(${f(v.a)})));\nfloat s = step(0.5, fract(dot(uv, dir) * ${f(v.c)}));`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// unit arrow at ${v.a}° (radians() converts degrees)
+vec2 dir = vec2(cos(radians(${f(v.a)})), sin(radians(${f(v.a)})));
+// distance along dir × count, then fract() repeats it 0..1;
+// step() cuts each repeat into a dark half and a light half
+float s = step(0.5, fract(dot(uv, dir) * ${f(v.c)}));
+// dark stripe → light-blue stripe
+col = mix(vec3(0.1), vec3(0.4, 0.8, 1.0), s);
+${MAIN_END}`,
         },
         {
           title: 'Projecting a point onto a line',
           body: `<p><code>dot(p, d)</code> (d unit) is a <b>distance</b> along d. Multiply it back by d to get the actual <b>closest point</b> on the line:</p>
-<pre class="code">vec2 onLine = dot(p, d) * d;</pre>
+<pre class="code">// the point to project (example value)
+vec2 p = vec2(0.4, 1.2);
+// the line's direction: must be length 1
+vec2 d = normalize(vec2(2.0, 1.0));
+// distance along d, times d → the closest point on the line
+vec2 onLine = dot(p, d) * d;</pre>
 <p>And <code>p - onLine</code> is the part sticking out — its length is the distance from p to the line. (That's exactly how <code>sdSegment</code> works inside!)</p>`,
           controls: [
             { name: 'x', label: 'p.x', min: -1.5, max: 1.5, step: 0.1, value: 0.4 },

@@ -117,8 +117,13 @@ if (typeof document !== 'undefined') {
 }
 
 /** <pre> block with GLSL highlighting. Use {{hl:...:hl}} to highlight a part. */
-export function codeBlock(code, cls = '') {
-  return h('pre.code' + (cls ? '.' + cls : ''), { html: highlight(code.replace(/^\n+|\s+$/g, '')) });
+export function codeBlock(code, cls = '', lang = null) {
+  return h('pre.code' + (cls ? '.' + cls : ''), { html: highlight(code.replace(/^\n+|\s+$/g, '')), 'data-lang': lang });
+}
+
+/** A maths / pseudocode block: NOT shader code, so it is styled differently and not highlighted. */
+export function mathBlock(text, label = null) {
+  return h('pre.math', { text: text.replace(/^\n+|\s+$/g, ''), 'data-label': label });
 }
 
 // ------------------------------------------------------------------ shader view

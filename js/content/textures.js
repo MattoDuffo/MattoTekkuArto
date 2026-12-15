@@ -1,6 +1,13 @@
 // Topic — Textures & sampling: reading images in shaders.
-import { tf, q, distinct, f, h } from './_kit.js';
+import { tf, q, distinct, f, h, FRAG_TOP, MAIN_START, MAIN_END, uniform } from './_kit.js';
 import { textureCanvas } from '../core/textures.js';
+
+// ---------------------------------------------------------------- display snippets (never fed to a shader)
+/** A complete fragment snippet: app inputs, then globals (uniforms…), then main(). */
+const frag = (globals, body) => [FRAG_TOP, ...[].concat(globals).filter(Boolean), `${MAIN_START}\n${body}\n${MAIN_END}`].join('\n\n');
+const U_TEX = uniform('sampler2D', 'uTex', 'the image to read (a texture the app binds)');
+const U_MASK = uniform('sampler2D', 'uMask', 'the packed mask texture: R = circles, G = stripes, B = gradient');
+const U_TIME = uniform('float', 'uTime', 'seconds since the app started (the app sends it every frame)');
 
 const r2 = (x) => Math.round(x * 100) / 100;
 const n3 = (x) => +(+x).toFixed(3) + '';
@@ -38,18 +45,25 @@ export default {
   icon: '🖼️',
   blurb: 'Reading images: uv → texel, tiling, wrap modes, filtering, distortion, packing and flipbooks.',
   cheatsheet: `
-<pre class="code">vec4 c = texture2D(uTex, uv);       // sample: uv in → colour out (RGBA)
-texture2D(uTex, uv * tiling + offset); // Tiling & Offset
-texture2D(uTex, uv + 0.02 * sin(uv.y * 30.0 + uTime)); // distortion
-vec4 m = texture2D(uMask, uv);  // packed masks: m.r, m.g, m.b, m.a
-vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
+<pre class="code">${frag([U_TEX, uniform('sampler2D', 'uMask', 'a texture with 4 greyscale masks packed in R, G, B, A'), U_TIME], `// sample: uv in → colour (RGBA) out
+vec4 c = texture2D(uTex, uv);
+// Tiling & Offset: 3 copies across, slid by a quarter tile
+c = texture2D(uTex, uv * 3.0 + vec2(0.25, 0.0));
+// distortion: push uv sideways with a moving wave
+c = texture2D(uTex, uv + 0.02 * sin(uv.y * 30.0 + uTime));
+// packed masks: four greyscale images in m.r, m.g, m.b, m.a
+vec4 m = texture2D(uMask, uv);
+// flipbook 4×4: shrink uv to one cell, then jump to that cell's corner
+c = texture2D(uTex, uv / 4.0 + vec2(0.5, 0.25));
+// show the last read
+col = c.rgb;`)}</pre>
 <ul>
 <li><b>Texel</b> = one pixel of a texture. A 256² texture: texel = <code>floor(uv * 256.0)</code>.</li>
 <li><b>Tiling</b> bigger → more, smaller copies. <b>Offset</b> +x → image slides <i>left</i>.</li>
 <li><b>Wrap</b> (sampler setting, for uv outside 0..1): repeat = <code>fract</code>, clamp = <code>clamp(uv,0,1)</code>, mirror = ping-pong.</li>
 <li><b>Filter</b>: nearest = blocky; linear = blend 4 texels; mipmaps = pre-shrunk copies that stop shimmering at a distance.</li>
 <li><b>Channel packing</b>: 4 greyscale masks in R, G, B, A (e.g. ORM = Occlusion, Roughness, Metallic). Store as linear, not sRGB.</li>
-<li><b>Flipbook</b> 4×4, frame i (0-based): <code>col = mod(i, 4)</code>, <code>row = floor(i / 4)</code>, offset = <code>(col, 3 - row) * 0.25</code>.</li>
+<li><b>Flipbook</b> 4×4, frame i (0-based): <code>column = mod(i, 4)</code>, <code>row = floor(i / 4)</code>, offset = <code>(column, 3 - row) * 0.25</code>.</li>
 </ul>`,
   concepts: [
     // ================================================================== SAMPLING
@@ -61,7 +75,11 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
         {
           title: 'A texture is a lookup table',
           body: `<p>A texture is an image the shader can <b>ask questions</b>: "what colour is at position (u, v)?" Asking is called <b>sampling</b>:</p>
-<pre class="code">vec4 c = texture2D(uTex, vec2(u, v));</pre>
+<pre class="code">${U_TEX}
+
+// ── inside main() ──
+// ask: "what colour is at u = 0.7, v = 0.55?" → RGBA back
+vec4 c = texture2D(uTex, vec2(0.7, 0.55));</pre>
 <p>Move the sliders: the crosshair (left) shows where we ask, the right square shows the answer.</p>`,
           controls: [
             { name: 'u', label: 'u', min: 0, max: 1, step: 0.01, value: 0.7 },
@@ -71,7 +89,10 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             { spec: (v) => ({ frag: 'col = texture2D(uTex, uv).rgb;\nvec2 d = abs(uv - uP);\nfloat cross = (1.0 - step(0.006, min(d.x, d.y))) * step(max(d.x, d.y), 0.08);\ncol = mix(col, vec3(1.0), cross);', textures: { uTex: 'photo' }, uniforms: { uP: [v.u, v.v] } }), label: 'where we ask' },
             { spec: (v) => ({ frag: 'col = texture2D(uTex, uP).rgb;', textures: { uTex: 'photo' }, uniforms: { uP: [v.u, v.v] } }), label: 'the answer' },
           ],
-          code: (v) => `vec4 c = texture2D(uTex, vec2(${f(v.u, 2)}, ${f(v.v, 2)}));\ncol = c.rgb; // the same colour for EVERY pixel`,
+          code: (v) => frag(U_TEX, `// ask for the colour at one fixed position (u, v)
+vec4 c = texture2D(uTex, vec2(${f(v.u, 2)}, ${f(v.v, 2)}));
+// every pixel asked the same question → the same colour everywhere
+col = c.rgb;`),
           after: '<div class="tip">💡 Unity: <b>Sample Texture 2D</b> node. Unreal: <b>Texture Sample</b>. HLSL: <code>tex.Sample(sampler, uv)</code>. All the same idea.</div>',
         },
         {
@@ -79,7 +100,8 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
           body: `<p>Normally each pixel asks about <b>its own</b> uv: <code>texture2D(uTex, uv)</code>. Pixel at the bottom-left asks for (0,0), pixel at the top-right asks for (1,1) — so the image appears once, filling the square.</p>
 <p>uv (0,0) is the <b>bottom-left</b> of the image, (1,1) the <b>top-right</b>. That's GL convention; DirectX images start top-left (engines hide this for you).</p>`,
           shader: { frag: 'col = texture2D(uTex, uv).rgb;', textures: { uTex: 'uvgrid' } },
-          code: 'col = texture2D(uTex, uv).rgb;\n// uvgrid texture: red = u, green = v, lines every 1/8',
+          code: frag(uniform('sampler2D', 'uTex', 'the image to read (here a test grid: red = u, green = v, lines every 1/8)'), `// each pixel asks about its own uv → the image fills the square once
+col = texture2D(uTex, uv).rgb;`),
         },
         {
           title: 'uv → texel',
@@ -87,7 +109,10 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <p>uv is <b>resolution independent</b>: 0..1 no matter the size. The GPU converts: <code>texel = floor(uv * 256.0)</code>. Zoom in to see individual texels (grid lines = texel borders).</p>`,
           controls: [{ name: 'z', label: 'zoom window (uv size)', min: 0.03, max: 1, step: 0.01, value: 0.1 }],
           shader: (v) => ({ frag: 'vec2 q = uC + (uv - 0.5) * uZ;\ncol = texture2D(uTex, q).rgb;\nvec2 g = abs(fract(q * 256.0 + 0.5) - 0.5) / fwidth(q * 256.0);\ncol = mix(col, vec3(0.0), (1.0 - min(min(g.x, g.y), 1.0)) * step(uZ, 0.15) * 0.5);', textures: { uTex: tex('smiley', 'nearest') }, uniforms: { uC: [0.36, 0.6], uZ: v.z } }),
-          code: (v) => `// window centred on uv (0.36, 0.60), ${n3(v.z)} wide\n// → about ${Math.round(v.z * 256)} texels across\n// centre texel = floor(vec2(0.36, 0.60) * 256.0) = (92, 153)`,
+          math: (v) => `window: centred on uv (0.36, 0.60), ${n3(v.z)} wide
+texels across  ≈ ${n3(v.z)} × 256 ≈ ${Math.round(v.z * 256)}
+centre texel   = floor((0.36, 0.60) × 256) = (92, 153)`,
+          mathLabel: '✏️ Worked numbers',
           quiz: { q: 'A 512×512 texture is sampled at uv = (0.5, 0.25). Which texel?', options: ['(256, 128)', '(128, 256)', '(0.5, 0.25)'], answer: 0, explain: '0.5 × 512 = 256, 0.25 × 512 = 128.' },
         },
         {
@@ -96,7 +121,9 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <p>This photo has no transparency, so its alpha is 1 everywhere (white).</p>`,
           controls: [{ name: 'm', label: '0 .rgb · 1 .r · 2 .g · 3 .b · 4 .a', min: 0, max: 4, step: 1, value: 0 }],
           shader: (v) => ({ frag: 'vec4 c = texture2D(uTex, uv);\nif (uM < 0.5) col = c.rgb;\nelse if (uM < 1.5) col = vec3(c.r);\nelse if (uM < 2.5) col = vec3(c.g);\nelse if (uM < 3.5) col = vec3(c.b);\nelse col = vec3(c.a);', textures: { uTex: 'photo' }, uniforms: { uM: v.m } }),
-          code: (v) => `vec4 c = texture2D(uTex, uv);\ncol = ${['c.rgb;', 'vec3(c.r);  // red channel as grey', 'vec3(c.g);  // green channel as grey', 'vec3(c.b);  // blue channel as grey', 'vec3(c.a);  // alpha as grey'][v.m]}`,
+          code: (v) => frag(U_TEX, `// read the RGBA colour at this pixel's uv
+vec4 c = texture2D(uTex, uv);
+${['// show red, green and blue as they are\ncol = c.rgb;', '// show the red channel alone, as grey\ncol = vec3(c.r);', '// show the green channel alone, as grey\ncol = vec3(c.g);', '// show the blue channel alone, as grey\ncol = vec3(c.b);', '// show the alpha (opacity) as grey\ncol = vec3(c.a);'][v.m]}`),
           after: '<div class="note">Note the sky in .b: bright (lots of blue). The sun in .r: bright. A single channel is just a greyscale image — keep that in mind for <b>channel packing</b>.</div>',
         },
         {
@@ -105,7 +132,8 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <p>This is the foundation of everything in this topic.</p>`,
           controls: [{ name: 'm', label: 'trick', min: 0, max: 7, step: 1, value: 1 }],
           shader: (v) => trickSpec(UV_TRICKS[v.m].e),
-          code: (v) => `col = texture2D(uTex, ${UV_TRICKS[v.m].e}).rgb;\n// → ${UV_TRICKS[v.m].say}`,
+          code: (v) => frag(U_TEX, `// read at changed coordinates → ${UV_TRICKS[v.m].say}
+col = texture2D(uTex, ${UV_TRICKS[v.m].e}).rgb;`),
           quiz: { q: 'Which coordinates show the image upside down?', options: ['vec2(uv.x, 1.0 - uv.y)', 'vec2(1.0 - uv.x, uv.y)', 'uv * 2.0'], answer: 0, explain: 'The top pixel (uv.y = 1) now asks for v = 0 — the bottom of the image.' },
         },
       ],
@@ -222,7 +250,9 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             { name: 'y', label: 'tiling.y', min: 0.5, max: 5, step: 0.5, value: 2 },
           ],
           shader: (v) => ({ frag: 'col = texture2D(uTex, uv * uT).rgb;', textures: { uTex: 'letterF' }, uniforms: { uT: [v.x, v.y] } }),
-          code: (v) => `col = texture2D(uTex, uv * vec2(${f(v.x, 1)}, ${f(v.y, 1)})).rgb;\n// uv.x now runs 0 → ${v.x}: ${v.x} cop${v.x === 1 ? 'y' : 'ies'} across`,
+          code: (v) => frag(U_TEX, `// tiling: uv.x now runs 0 → ${v.x}, uv.y 0 → ${v.y}
+// (a repeating texture restarts at every whole number: ${v.x} cop${v.x === 1 ? 'y' : 'ies'} across)
+col = texture2D(uTex, uv * vec2(${f(v.x, 1)}, ${f(v.y, 1)})).rgb;`),
           after: '<div class="analogy">🧱 Like wallpaper: "tile 3 times across the wall" means each roll is a third as wide.</div>',
         },
         {
@@ -234,7 +264,9 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             { name: 'y', label: 'offset.y', min: -1, max: 1, step: 0.05, value: 0 },
           ],
           shader: (v) => ({ frag: 'col = texture2D(uTex, uv + uO).rgb;', textures: { uTex: 'letterF' }, uniforms: { uO: [v.x, v.y] } }),
-          code: (v) => `col = texture2D(uTex, uv + vec2(${f(v.x, 2)}, ${f(v.y, 2)})).rgb;\n// left-edge pixel reads u = ${n3(v.x)}`,
+          code: (v) => frag(U_TEX, `// offset: every pixel reads a bit further along
+// (the left-edge pixel now reads u = ${n3(v.x)})
+col = texture2D(uTex, uv + vec2(${f(v.x, 2)}, ${f(v.y, 2)})).rgb;`),
           quiz: { q: 'You add 0.1 to uv.y. The image moves…', options: ['Down', 'Up', 'Right'], answer: 0, explain: 'Each pixel reads from 0.1 higher in the image → the content appears 0.1 lower.' },
         },
         {
@@ -249,7 +281,8 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             { spec: (v) => ({ frag: 'col = texture2D(uTex, uv * uT + vec2(uO, 0.0)).rgb;', textures: { uTex: 'letterF' }, uniforms: { uT: v.t, uO: v.o } }), label: 'uv * T + O' },
             { spec: (v) => ({ frag: 'col = texture2D(uTex, (uv + vec2(uO, 0.0)) * uT).rgb;', textures: { uTex: 'letterF' }, uniforms: { uT: v.t, uO: v.o } }), label: '(uv + O) * T' },
           ],
-          code: (v) => `uv * ${f(v.t)} + ${f(v.o, 2)}     // shifts ${n3(v.o)} tiles\n(uv + ${f(v.o, 2)}) * ${f(v.t)}   // shifts ${n3(v.o * v.t)} tiles`,
+          math: (v) => `uv × ${v.t} + ${n3(v.o)}      → shifts ${n3(v.o)} tiles
+(uv + ${n3(v.o)}) × ${v.t}    → shifts ${n3(v.o)} × ${v.t} = ${n3(v.o * v.t)} tiles`,
         },
         {
           title: 'Scrolling: offset over time',
@@ -259,13 +292,19 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             { name: 'y', label: 'speed.y', min: -1, max: 1, step: 0.05, value: 0 },
           ],
           shader: (v) => ({ frag: 'col = texture2D(uTex, uv * 2.0 + uS * uTime).rgb;', textures: { uTex: 'brick' }, uniforms: { uS: [v.x, v.y] } }),
-          code: (v) => `col = texture2D(uTex, uv * 2.0 + vec2(${f(v.x, 2)}, ${f(v.y, 2)}) * uTime).rgb;\n// positive speed.x → bricks move LEFT`,
+          code: (v) => frag([U_TEX, U_TIME], `// 2 copies across, offset growing with time × speed
+// (positive speed.x → the bricks move LEFT)
+col = texture2D(uTex, uv * 2.0 + vec2(${f(v.x, 2)}, ${f(v.y, 2)}) * uTime).rgb;`),
           after: '<div class="tip">💡 Unreal: the <b>Panner</b> node does exactly <code>uv + time * speed</code>. Unity: Tiling And Offset with Time × speed plugged into Offset.</div>',
         },
         {
           title: 'Scaling around the centre',
           body: `<p>Multiplying scales around uv <b>(0,0)</b> — the bottom-left corner. To zoom around the centre, move the centre to 0 first, scale, then move back:</p>
-<pre class="code">vec2 q = (uv - 0.5) * T + 0.5;</pre>
+<pre class="code">// scale uv by T around the centre (0.5, 0.5)
+vec2 scaleCentre(vec2 uv, float T) {
+  // move the centre to 0, scale by T, move it back
+  return (uv - 0.5) * T + 0.5;
+}</pre>
 <p>Same trick as rotating/scaling shapes in the Transforms topic.</p>`,
           controls: [{ name: 't', label: 'T', min: 0.3, max: 3, step: 0.05, value: 0.5 }],
           shaders: [
@@ -377,7 +416,10 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             spec: (v) => ({ frag: 'vec2 q = (uv - 0.5) * uZ + 0.5;\ncol = texture2D(uTex, q).rgb;\nvec2 e = abs(q - 0.5);\nfloat box = step(abs(max(e.x, e.y) - 0.5), 0.012 * uZ);\ncol = mix(col, vec3(1.0, 0.1, 0.2), box);', textures: { uTex: tex('letterF', 'linear', w) }, uniforms: { uZ: v.z } }),
             label: w,
           })),
-          code: (v) => `vec2 q = (uv - 0.5) * ${f(v.z, 1)} + 0.5; // q runs ${n3(0.5 - v.z / 2)} → ${n3(0.5 + v.z / 2)}\ncol = texture2D(uTex, q).rgb;  // same code, 3 wrap settings`,
+          code: (v) => frag(uniform('sampler2D', 'uTex', 'the image; its wrap mode is set on the texture, not in this code'), `// zoom out around the centre: q runs ${n3(0.5 - v.z / 2)} → ${n3(0.5 + v.z / 2)}
+vec2 q = (uv - 0.5) * ${f(v.z, 1)} + 0.5;
+// same code for all 3 pictures: only the wrap setting differs
+col = texture2D(uTex, q).rgb;`),
         },
         {
           title: 'The three rules as maths',
@@ -391,7 +433,14 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             fns: (v) => [{ f: WRAP[['repeat', 'clamp', 'mirror'][v.m]], label: ['repeat: fract(x)', 'clamp(x, 0, 1)', 'mirror'][v.m] }],
             opts: { xmin: -1, xmax: 3, ymin: -0.2, ymax: 1.2, xstep: 0.5 },
           },
-          code: (v) => ['float r = fract(x);', 'float r = clamp(x, 0.0, 1.0);', 'float r = 1.0 - abs(mod(x, 2.0) - 1.0);'][v.m] + `\n// x = 1.25 → ${n3(WRAP[['repeat', 'clamp', 'mirror'][v.m]](1.25))}    x = -0.25 → ${n3(WRAP[['repeat', 'clamp', 'mirror'][v.m]](-0.25))}`,
+          code: (v) => [
+            '// repeat: the coordinate actually read, for an asked-for x\nfloat wrapRepeat(float x) {\n  // keep only the part after the dot: starts over at every whole number\n  return fract(x);\n}',
+            '// clamp: the coordinate actually read, for an asked-for x\nfloat wrapClamp(float x) {\n  // stop at the edges: below 0 → 0, above 1 → 1\n  return clamp(x, 0.0, 1.0);\n}',
+            '// mirror: the coordinate actually read, for an asked-for x\nfloat wrapMirror(float x) {\n  // mod(x, 2) runs 0..2; fold it into 0→1→0 (a ping-pong)\n  return 1.0 - abs(mod(x, 2.0) - 1.0);\n}',
+          ][v.m],
+          math: (v) => `x = 1.25  → reads ${n3(WRAP[['repeat', 'clamp', 'mirror'][v.m]](1.25))}
+x = −0.25 → reads ${n3(WRAP[['repeat', 'clamp', 'mirror'][v.m]](-0.25))}`,
+          mathLabel: '✏️ Worked numbers',
         },
         {
           title: 'Clamp: stretched edges',
@@ -491,7 +540,8 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <p>Zoom in on the smiley's eye:</p>`,
           controls: [{ name: 'z', label: 'zoom window (uv size)', min: 0.02, max: 0.5, step: 0.01, value: 0.06 }],
           shaders: ['nearest', 'linear'].map((fl) => ({ spec: (v) => ({ frag: 'col = texture2D(uTex, vec2(0.36, 0.6) + (uv - 0.5) * uZ).rgb;', textures: { uTex: tex('smiley', fl) }, uniforms: { uZ: v.z } }), label: fl })),
-          code: (v) => `// about ${Math.round(v.z * 256)} texels across this view\ncol = texture2D(uTex, vec2(0.36, 0.6) + (uv - 0.5) * ${f(v.z, 2)}).rgb;`,
+          code: (v) => frag(uniform('sampler2D', 'uTex', 'the smiley image; nearest or linear is a setting on the texture'), `// a small window (${f(v.z, 2)} wide, ≈ ${Math.round(v.z * 256)} texels) around the eye at (0.36, 0.6)
+col = texture2D(uTex, vec2(0.36, 0.6) + (uv - 0.5) * ${f(v.z, 2)}).rgb;`),
         },
         {
           title: 'Linear = blend of neighbours',
@@ -514,7 +564,8 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <p>Increase the tiling of these fine stripes:</p>`,
           controls: [{ name: 't', label: 'tiling', min: 0.5, max: 30, step: 0.5, value: 14 }],
           shaders: ['linear', 'mipmap'].map((fl) => ({ spec: (v) => ({ frag: 'col = texture2D(uTex, uv * uT).rgb;', textures: { uTex: tex('stripes', fl) }, uniforms: { uT: v.t } }), label: fl === 'mipmap' ? 'with mipmaps' : 'linear, no mipmaps' })),
-          code: (v) => `// stripes texture: 32 black/white pairs\ncol = texture2D(uTex, uv * ${f(v.t, 1)}).rgb;\n// → ${Math.round(32 * v.t)} stripe pairs squeezed into a few hundred pixels`,
+          code: (v) => frag(uniform('sampler2D', 'uTex', 'a stripes texture: 32 black/white pairs'), `// tiled ${f(v.t, 1)}× → ${Math.round(32 * v.t)} stripe pairs squeezed into a few hundred pixels
+col = texture2D(uTex, uv * ${f(v.t, 1)}).rgb;`),
         },
         {
           title: 'Mipmaps: pre-shrunk copies',
@@ -648,7 +699,12 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <p>Here each row is pushed sideways by a sine wave of its height. Increase the amplitude:</p>`,
           controls: [{ name: 'a', label: 'amplitude', min: 0, max: 0.1, step: 0.002, value: 0.02 }],
           shader: (v) => ({ frag: 'vec2 q = uv;\nq.x += uA * sin(uv.y * 30.0);\ncol = texture2D(uTex, q).rgb;', textures: { uTex: 'checker' }, uniforms: { uA: v.a } }),
-          code: (v) => `vec2 q = uv;\nq.x += ${f(v.a, 3)} * sin(uv.y * 30.0); // push sideways\ncol = texture2D(uTex, q).rgb;`,
+          code: (v) => frag(U_TEX, `// start from the normal coordinates
+vec2 q = uv;
+// push each row sideways by a sine wave of its height
+q.x += ${f(v.a, 3)} * sin(uv.y * 30.0);
+// read the image at the pushed position
+col = texture2D(uTex, q).rgb;`),
           after: '<div class="note">The amplitude is in uv units: 0.01 = 1% of the texture width (≈ 2.5 texels of a 256² texture). Real effects usually use small values.</div>',
         },
         {
@@ -660,7 +716,14 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             { name: 's', label: 'speed', min: 0, max: 6, step: 0.1, value: 2 },
           ],
           shader: (v) => ({ frag: 'vec2 q = uv;\nq.x += uA * sin(uv.y * uF + uTime * uS);\nq.y += uA * cos(uv.x * uF * 0.8 + uTime * uS);\ncol = texture2D(uTex, q).rgb;', textures: { uTex: 'photo' }, uniforms: { uA: v.a, uF: v.fr, uS: v.s } }),
-          code: (v) => `q.x += ${f(v.a, 3)} * sin(uv.y * ${f(v.fr)} + uTime * ${f(v.s, 1)});\nq.y += ${f(v.a, 3)} * cos(uv.x * ${f(v.fr * 0.8, 1)} + uTime * ${f(v.s, 1)});`,
+          code: (v) => frag([U_TEX, U_TIME], `// start from the normal coordinates
+vec2 q = uv;
+// sideways push: a wave over the height, travelling with time
+q.x += ${f(v.a, 3)} * sin(uv.y * ${f(v.fr)} + uTime * ${f(v.s, 1)});
+// up/down push: a slightly different wave over the width
+q.y += ${f(v.a, 3)} * cos(uv.x * ${f(v.fr * 0.8, 1)} + uTime * ${f(v.s, 1)});
+// read the image at the wobbled position
+col = texture2D(uTex, q).rgb;`),
         },
         {
           title: 'Heat haze: noise offsets',
@@ -668,7 +731,12 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <p>Engines usually read a <b>noise texture</b> for this (cheaper than maths) and scroll it with time.</p>`,
           controls: [{ name: 'a', label: 'strength', min: 0, max: 0.06, step: 0.001, value: 0.015 }],
           shader: (v) => ({ frag: 'vec2 n = texture2D(uNoise, uv * 1.5 + vec2(0.0, -uTime * 0.15)).rg;\nvec2 q = uv + (n - 0.5) * uA * 2.0;\ncol = texture2D(uTex, q).rgb;', textures: { uTex: 'photo', uNoise: 'noise' }, uniforms: { uA: v.a } }),
-          code: (v) => `// scroll a noise texture upward (hot air rises)\nvec2 n = texture2D(uNoise, uv * 1.5 + vec2(0.0, -uTime * 0.15)).rg;\nvec2 q = uv + (n - 0.5) * ${f(v.a * 2, 3)};\ncol = texture2D(uTex, q).rgb;`,
+          code: (v) => frag([U_TEX, uniform('sampler2D', 'uNoise', 'a cloudy noise texture'), U_TIME], `// read the noise texture, scrolling upward (hot air rises)
+vec2 n = texture2D(uNoise, uv * 1.5 + vec2(0.0, -uTime * 0.15)).rg;
+// centre the noise (−0.5) so it pushes both ways, then scale it down
+vec2 q = uv + (n - 0.5) * ${f(v.a * 2, 3)};
+// read the image at the pushed position
+col = texture2D(uTex, q).rgb;`),
           after: '<div class="tip">💡 Unreal: <b>Panner</b> → noise Texture Sample → multiply by a small value → <b>Add</b> to TexCoord → main Texture Sample. In Unity Shader Graph the same chain with Tiling And Offset. For screen-space haze, the distorted texture is the <b>scene colour</b> (see Post-processing).</div>',
         },
         {
@@ -770,7 +838,10 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <p>This texture stores: <b>R</b> = circles, <b>G</b> = stripes, <b>B</b> = a vertical gradient. Look at it as RGB (a colourful mess) and channel by channel:</p>`,
           controls: [{ name: 'm', label: '0 RGB · 1 R · 2 G · 3 B', min: 0, max: 3, step: 1, value: 0 }],
           shader: (v) => ({ frag: 'vec4 m = texture2D(uMask, uv);\nif (uM < 0.5) col = m.rgb;\nelse if (uM < 1.5) col = vec3(m.r);\nelse if (uM < 2.5) col = vec3(m.g);\nelse col = vec3(m.b);', textures: { uMask: 'packed' }, uniforms: { uM: v.m } }),
-          code: (v) => `vec4 m = texture2D(uMask, uv);\ncol = ${['m.rgb;   // all three at once: looks weird', 'vec3(m.r); // circles', 'vec3(m.g); // stripes', 'vec3(m.b); // gradient'][v.m]}`,
+          code: (v) => frag(U_MASK, `// one read gives all four masks (r, g, b, a)
+vec4 m = texture2D(uMask, uv);
+${['// all three masks at once as a colour: looks weird', '// just R as grey: the circles', '// just G as grey: the stripes', '// just B as grey: the gradient'][v.m]}
+col = ${['m.rgb', 'vec3(m.r)', 'vec3(m.g)', 'vec3(m.b)'][v.m]};`),
         },
         {
           title: 'Why tech artists pack',
@@ -781,7 +852,10 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
 <li>Unity HDRP <b>Mask Map</b>: R = Metallic, G = AO, B = Detail mask, A = Smoothness.</li></ul>
 <div class="note">Packed masks are <b>data</b>, not colour: import them as <b>linear</b> (turn off sRGB), or the values get bent by the gamma curve.</div>`,
           shader: { frag: 'vec4 m = texture2D(uMask, uv);\nvec2 c = floor(uv * 2.0);\nfloat k = c.x + c.y * 2.0;\nvec2 l = fract(uv * 2.0);\nvec4 m2 = texture2D(uMask, l);\nif (k < 0.5) col = vec3(m2.r) * vec3(1.0, 0.4, 0.4);\nelse if (k < 1.5) col = vec3(m2.g) * vec3(0.4, 1.0, 0.4);\nelse if (k < 2.5) col = m2.rgb;\nelse col = vec3(m2.b) * vec3(0.5, 0.6, 1.0);', textures: { uMask: 'packed' } },
-          code: '// 1 texture = 3 masks  (top-left: all packed together)\n// bottom-left: R   bottom-right: G   top-right: B',
+          math: `1 texture = 3 masks
+top-left:    all packed together (RGB)
+bottom-left: R      bottom-right: G      top-right: B`,
+          mathLabel: '🗺️ What each quarter shows',
         },
         {
           title: 'Using the masks',
@@ -793,7 +867,18 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             { name: 'b', label: 'blue tint (uses .b)', min: 0, max: 1, step: 0.05, value: 0.6 },
           ],
           shader: (v) => ({ frag: 'vec4 m = texture2D(uMask, uv);\nvec3 c = vec3(0.55, 0.5, 0.45);\nc = mix(c, vec3(1.0, 0.78, 0.25), m.r * uR);\nc *= 1.0 - 0.7 * m.g * uG;\nc = mix(c, vec3(0.2, 0.4, 1.0), m.b * uB);\ncol = c;', textures: { uMask: 'packed' }, uniforms: { uR: v.r, uG: v.g, uB: v.b } }),
-          code: (v) => `vec4 m = texture2D(uMask, uv);      // ONE read\nvec3 c = vec3(0.55, 0.5, 0.45);\nc = mix(c, gold, m.r * ${f(v.r, 2)});\nc *= 1.0 - 0.7 * m.g * ${f(v.g, 2)};\nc = mix(c, blue, m.b * ${f(v.b, 2)});`,
+          code: (v) => frag(U_MASK, `// ONE texture read gives all the masks
+vec4 m = texture2D(uMask, uv);
+// the base colour: a dull grey-brown
+vec3 c = vec3(0.55, 0.5, 0.45);
+// R mask: blend towards gold where there are dots
+c = mix(c, vec3(1.0, 0.78, 0.25), m.r * ${f(v.r, 2)});
+// G mask: darken along the stripes (dirt)
+c *= 1.0 - 0.7 * m.g * ${f(v.g, 2)};
+// B mask: blend towards blue towards the top
+c = mix(c, vec3(0.2, 0.4, 1.0), m.b * ${f(v.b, 2)});
+// show the result
+col = c;`),
           after: '<div class="tip">💡 <code>.r .g .b .a</code> and <code>.x .y .z .w</code> are the same components with different names. <code>m.r == m.x</code>.</div>',
           quiz: { q: 'Your packed ORM texture has roughness in G. How do you read roughness?', options: ['texture2D(uORM, uv).g', 'texture2D(uORM, uv).r', 'texture2D(uORM, uv).rgb'], answer: 0, explain: 'O-R-M → R(ed)=Occlusion, G(reen)=Roughness, B(lue)=Metallic.' },
         },
@@ -896,7 +981,11 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
         {
           title: 'Show one cell: scale + offset',
           body: `<p>To show one frame, the pixel's uv (0..1) must map to one cell. Each cell is ¼ × ¼ of the texture, so:</p>
-<pre class="code">vec2 q = uv * 0.25 + offset;  // offset = the cell's bottom-left corner</pre>
+<pre class="code">// the texture position to read, for a pixel's uv, inside one cell
+vec2 cellUv(vec2 uv, vec2 offset) {
+  // shrink 0..1 to one cell (¼), then move to the cell's bottom-left corner
+  return uv * 0.25 + offset;
+}</pre>
 <p>That's just <b>tiling 0.25 + offset</b>! Pick a column and row (counted from the <b>bottom</b>, like uv).</p>`,
           controls: [
             { name: 'c', label: 'column (0 = left)', min: 0, max: 3, step: 1, value: 1 },
@@ -906,26 +995,47 @@ vec2 cell = uv / 4.0 + frameOffset;   // flipbook (4×4)</pre>
             { spec: (v) => ({ frag: 'col = texture2D(uTex, uv).rgb;\nvec2 c = floor(uv * 4.0);\nvec2 l = fract(uv * 4.0);\nfloat inC = step(abs(c.x - uC), 0.5) * step(abs(c.y - uR), 0.5);\nfloat e = step(min(min(l.x, l.y), min(1.0 - l.x, 1.0 - l.y)), 0.06);\ncol = mix(col * (0.4 + 0.6 * inC), vec3(1.0), e * inC);', textures: { uTex: 'flipbook' }, uniforms: { uC: v.c, uR: v.r } }), label: 'whole texture' },
             { spec: (v) => ({ frag: 'col = texture2D(uTex, uv * 0.25 + vec2(uC, uR) * 0.25).rgb;', textures: { uTex: 'flipbook' }, uniforms: { uC: v.c, uR: v.r } }), label: 'what the quad shows' },
           ],
-          code: (v) => `vec2 offset = vec2(${v.c}.0, ${v.r}.0) * 0.25; // = (${n3(v.c * 0.25)}, ${n3(v.r * 0.25)})\nvec2 q = uv * 0.25 + offset;\n// → frame ${(3 - v.r) * 4 + v.c + 1}`,
+          code: (v) => frag(uniform('sampler2D', 'uTex', 'the 4×4 flipbook texture'), `// column ${v.c}, row ${v.r} from the bottom → corner (${n3(v.c * 0.25)}, ${n3(v.r * 0.25)})
+vec2 offset = vec2(${v.c}.0, ${v.r}.0) * 0.25;
+// shrink uv to one cell and move it there
+vec2 q = uv * 0.25 + offset;
+// read that cell → frame ${(3 - v.r) * 4 + v.c + 1}
+col = texture2D(uTex, q).rgb;`),
           quiz: { q: 'Which offset shows frame 1 (top-left)?', options: ['(0.0, 0.75)', '(0.0, 0.0)', '(0.75, 0.0)'], answer: 0, explain: 'Left column → x = 0. Top row → y = 0.75, because uv.y counts from the bottom.' },
         },
         {
           title: 'Frame number → offset',
           body: `<p>Animation gives you a frame <b>index</b> i (0..15). Turn it into a column and row:</p>
-<pre class="code">float col = mod(i, 4.0);        // 0,1,2,3,0,1,2,3,…
-float row = floor(i / 4.0);     // 0,0,0,0,1,1,1,1,… (from the TOP)
-vec2 offset = vec2(col, 3.0 - row) * 0.25;  // flip row: uv starts at the bottom</pre>
+<pre class="code">// bottom-left corner of frame i (0..15) in a 4×4 flipbook
+vec2 frameOffset(float i) {
+  // column: 0,1,2,3,0,1,2,3,…
+  float column = mod(i, 4.0);
+  // row: 0,0,0,0,1,1,1,1,… (counted from the TOP)
+  float row = floor(i / 4.0);
+  // flip the row (uv starts at the bottom), then × the cell size
+  return vec2(column, 3.0 - row) * 0.25;
+}</pre>
 <p>Slide the index and follow the numbers.</p>`,
           controls: [{ name: 'i', label: 'frame index i', min: 0, max: 15, step: 1, value: 6 }],
           shader: (v) => ({ frag: 'float col_ = mod(uI, 4.0);\nfloat row = floor(uI / 4.0);\nvec2 off = vec2(col_, 3.0 - row) * 0.25;\ncol = texture2D(uTex, uv * 0.25 + off).rgb;', textures: { uTex: 'flipbook' }, uniforms: { uI: v.i } }),
-          code: (v) => { const c = v.i % 4, r = Math.floor(v.i / 4); return `i      = ${v.i}.0      (printed number ${v.i + 1})\ncol    = mod(${v.i}.0, 4.0)   = ${c}.0\nrow    = floor(${v.i}.0 / 4.0) = ${r}.0\noffset = vec2(${c}.0, 3.0 - ${r}.0) * 0.25 = (${n3(c * 0.25)}, ${n3((3 - r) * 0.25)})`; },
+          math: (v) => { const c = v.i % 4, r = Math.floor(v.i / 4); return `i      = ${v.i}   (printed number ${v.i + 1})
+column = mod(${v.i}, 4)   = ${c}
+row    = floor(${v.i} / 4) = ${r}
+offset = (${c}, 3 − ${r}) × 0.25 = (${n3(c * 0.25)}, ${n3((3 - r) * 0.25)})`; },
+          mathLabel: '✏️ Worked numbers',
         },
         {
           title: 'Animate it',
           body: `<p>Frame index from time: <code>floor(mod(uTime * fps, 16.0))</code>. <code>floor</code> is important — without it you'd get offsets <i>between</i> frames (a sliding mess).</p>`,
           controls: [{ name: 'fps', label: 'frames per second', min: 1, max: 24, step: 1, value: 6 }],
           shader: (v) => ({ frag: 'float i = floor(mod(uTime * uF, 16.0));\nvec2 off = vec2(mod(i, 4.0), 3.0 - floor(i / 4.0)) * 0.25;\ncol = texture2D(uTex, uv * 0.25 + off).rgb;', textures: { uTex: 'flipbook' }, uniforms: { uF: v.fps } }),
-          code: (v) => `float i = floor(mod(uTime * ${f(v.fps)}, 16.0)); // 0..15, ${v.fps} per second\nvec2 off = vec2(mod(i, 4.0), 3.0 - floor(i / 4.0)) * 0.25;\ncol = texture2D(uTex, uv * 0.25 + off).rgb;`,
+          code: (v) => frag([uniform('sampler2D', 'uTex', 'the 4×4 flipbook texture'), U_TIME], `// frame index 0..15, ${v.fps} frames per second, looping
+// (floor → whole frames only, never in-between)
+float i = floor(mod(uTime * ${f(v.fps)}, 16.0));
+// that frame's corner: column = mod(i, 4), row flipped from the top
+vec2 off = vec2(mod(i, 4.0), 3.0 - floor(i / 4.0)) * 0.25;
+// shrink uv to one cell, move it to the frame, read it
+col = texture2D(uTex, uv * 0.25 + off).rgb;`),
           after: '<div class="tip">💡 Unity Shader Graph: <b>Flipbook</b> node (Width, Height, Tile; has an "Invert Y" option for exactly the row flip). Unreal: <b>SubUV</b> in Niagara / the <b>Flipbook</b> material function. Smooth playback: sample two frames and blend with <code>fract(uTime * fps)</code>. Watch for bleeding between cells with mipmaps — atlases need padding.</div>',
         },
       ],

@@ -1,8 +1,10 @@
 // Topic — The rendering pipeline: how a draw call becomes pixels.
-import { tf, q, distinct, f, n, h, canvas2d, css } from './_kit.js';
+import { tf, q, distinct, f, n, h, canvas2d, css, FRAG_TOP, MAIN_START, MAIN_END, varying } from './_kit.js';
 
 // ====================================================================== helpers
 // 2D triangle maths in any coordinate system with y pointing UP.
+/** plain number for maths blocks (no forced .0) */
+const n3s = (x, d = 3) => String(+(+x).toFixed(d));
 const edgeF = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
 /** barycentric weights of p for triangle ABC: [wA, wB, wC] (sum 1, all >= 0 inside) */
 const baryW = (A, B, C, p) => { const ar = edgeF(A, B, C); return [edgeF(B, C, p) / ar, edgeF(C, A, p) / ar, edgeF(A, B, p) / ar]; };
@@ -349,16 +351,39 @@ export default {
 <li>The <b>vertex shader</b> sees <b>one vertex</b>: its attributes (position, normal, uv, colour) plus uniforms. It does not know which pixels it will touch.</li>
 <li>The <b>fragment shader</b> sees <b>one fragment</b>: the varyings interpolated for that pixel plus uniforms and textures. It can't move itself to another pixel.</li>
 </ul>
-<pre class="code">// vertex shader: once per vertex
-attribute vec3 aPos; attribute vec2 aUv;
-varying vec2 vUv;              // ← handed to the fragment shader
+<pre class="code">// ── vertex shader: runs once per vertex ──
+// this vertex's position, read from the mesh
+attribute vec3 aPos;
+// this vertex's uv, read from the mesh
+attribute vec2 aUv;
+// object → world (set by the app for each object)
+uniform mat4 uModel;
+// world → camera (set by the app from the camera)
+uniform mat4 uView;
+// camera → screen, with perspective (set by the app)
+uniform mat4 uProj;
+// ← handed to the fragment shader
+varying vec2 vUv;
+// the vertex shader's entry point
 void main() {
+  // pass the uv on, unchanged
   vUv = aUv;
-  gl_Position = uMVP * vec4(aPos, 1.0);
+  // where this corner lands on screen
+  gl_Position = uProj * uView * uModel * vec4(aPos, 1.0);
 }
-// fragment shader: once per pixel
-varying vec2 vUv;              // ← arrives interpolated
-void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
+
+// ── fragment shader: runs once per pixel ──
+// use normal-precision floats (fragment shaders must say so)
+precision mediump float;
+// the image to show (a texture the app binds)
+uniform sampler2D uTex;
+// ← arrives blended between the 3 corners
+varying vec2 vUv;
+// the fragment shader's entry point
+void main() {
+  // this pixel's colour = the texture at the blended uv
+  gl_FragColor = texture2D(uTex, vUv);
+}</pre>
 <div class="note">The <b>varying</b> is the hand-off: the vertex shader writes it per vertex, the fragment shader reads a blended value per pixel.</div>`,
         },
         {
@@ -367,12 +392,13 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
 <p>Move it closer and watch the fragment count explode (estimated for an iPhone-width screen of 1170 pixels).</p>`,
           controls: [{ name: 'd', label: 'camera distance', min: 1.6, max: 8, step: 0.1, value: 3.2 }],
           shader: (v) => ({ mesh: 'sphere', frag: 'vec3 L = normalize(vec3(1.0, 1.0, 0.6));\ncol = vec3(0.4, 0.7, 1.0) * (0.15 + max(dot(N, L), 0.0));', camera: { dist: v.d } }),
-          code: (v) => {
+          math: (v) => {
             const rN = 1 / Math.sqrt(v.d * v.d - 1) / Math.tan(0.4); // projected radius in NDC
             const rPx = Math.min(rN, 1.6) * 585;
             const px = Math.round(Math.PI * rPx * rPx);
             return `vertex shader runs:   1,617 times (always)\nfragment shader runs: ≈ ${px.toLocaleString('en-US')} times\nratio: ≈ ${Math.round(px / 1617)} pixels per vertex`;
           },
+          mathLabel: '✏️ Counting the runs',
           after: '<div class="note">For most objects, the <b>fragment shader runs far more often</b>. That\'s why heavy maths is usually cheaper per vertex than per pixel (see the Performance topic).</div>',
         },
         {
@@ -524,9 +550,20 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
             const inside = e.every((x) => x >= 0);
             const [px, py] = X(p); ctx.fillStyle = inside ? '#3ddc97' : '#ff5c6c'; ctx.beginPath(); ctx.arc(px, py, 7, 0, 7); ctx.fill();
             el.append(c.el);
-            el.append(h('pre.code.wrap', { html: `edge(A→B, P) = <span style="color:${cols[0]}">${e[0].toFixed(3)}</span> ${e[0] >= 0 ? '✅' : '❌'}\nedge(B→C, P) = <span style="color:${cols[1]}">${e[1].toFixed(3)}</span> ${e[1] >= 0 ? '✅' : '❌'}\nedge(C→A, P) = <span style="color:${cols[2]}">${e[2].toFixed(3)}</span> ${e[2] >= 0 ? '✅' : '❌'}\ninside = ${inside}` }));
+            el.append(h('pre.math.wrap', { html: `edge(A→B, P) = <span style="color:${cols[0]}">${e[0].toFixed(3)}</span> ${e[0] >= 0 ? '✅' : '❌'}\nedge(B→C, P) = <span style="color:${cols[1]}">${e[1].toFixed(3)}</span> ${e[1] >= 0 ? '✅' : '❌'}\nedge(C→A, P) = <span style="color:${cols[2]}">${e[2].toFixed(3)}</span> ${e[2] >= 0 ? '✅' : '❌'}\ninside = ${inside}` }));
           },
-          code: 'float edge(vec2 a, vec2 b, vec2 p) {\n  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);\n}\nbool inside = edge(A,B,P) >= 0.0 && edge(B,C,P) >= 0.0 && edge(C,A,P) >= 0.0;',
+          code: `// which side of the edge a→b the point p is on
+// (a 2D cross product: positive = left side, negative = right side)
+float edge(vec2 a, vec2 b, vec2 p) {
+  // (b − a) × (p − a)
+  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+// is P inside the triangle ABC (corners listed counter-clockwise)?
+bool insideTri(vec2 A, vec2 B, vec2 C, vec2 P) {
+  // inside = on the left of all three edges
+  return edge(A, B, P) >= 0.0 && edge(B, C, P) >= 0.0 && edge(C, A, P) >= 0.0;
+}`,
           after: '<div class="tip">Hardware evaluates this for blocks of pixels at once, and it\'s cheap: the edge value changes by a constant amount per pixel step, so it\'s just additions.</div>',
         },
         {
@@ -667,13 +704,28 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
 <p>The GPU <b>blends</b> the three corner values smoothly. Below is a <b>real GPU triangle</b>: the corners are red, green and blue — the GPU filled in everything else.</p>`,
           controls: [{ name: 'x', label: 'top vertex x', min: -0.9, max: 0.9, step: 0.01, value: 0 }],
           shader: (v) => gpuTri([-0.85, -0.8], [0.85, -0.65], [v.x, 0.85]),
-          code: (v) => `// 3 vertices, each with a colour:\nA = (-0.85, -0.80)  colour (1.0, 0.2, 0.2)\nB = ( 0.85, -0.65)  colour (0.2, 1.0, 0.3)\nC = (${f(v.x, 2)},  0.85)  colour (0.25, 0.4, 1.0)\n// fragment shader:\ncol = vColor; // already blended per pixel!`,
+          math: (v) => `A = (−0.85, −0.80)   colour (1.0, 0.2, 0.2)
+B = ( 0.85, −0.65)   colour (0.2, 1.0, 0.3)
+C = (${n(v.x, 2)}, 0.85)   colour (0.25, 0.4, 1.0)`,
+          mathLabel: '📍 The 3 vertices (mesh data)',
+          code: `${FRAG_TOP}
+
+${varying('vec3', 'vColor', 'the vertex colour, already blended between the 3 corners for this pixel')}
+
+${MAIN_START}
+// just show it: the GPU did the blending for us
+col = vColor;
+${MAIN_END}`,
           after: '<div class="note">You never wrote a blending formula. The hardware between the two shaders did it. That blending is called <b>interpolation</b>.</div>',
         },
         {
           title: 'Along one edge: just mix()',
           body: `<p>Start simple: a point on the edge from A (red) to B (green). Its colour is exactly the <code>mix()</code> you know:</p>
-<pre class="code">colour = mix(colourA, colourB, t); // t = how far from A to B</pre>
+<pre class="code">// the colour at a point on the edge from A to B
+vec3 edgeColour(vec3 colourA, vec3 colourB, float t) {
+  // t = how far from A to B (0..1): blend the two corner colours
+  return mix(colourA, colourB, t);
+}</pre>
 <p>Halfway (t = 0.5) you get half red + half green.</p>`,
           controls: [{ name: 't', label: 't (A → B)', min: 0, max: 1, step: 0.01, value: 0.5 }],
           visual: (el, v) => {
@@ -685,14 +737,14 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
             const x = 20 + v.t * 260; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, 22); ctx.lineTo(x, 56); ctx.stroke();
             ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.fillText('A', 12, 76); ctx.fillText('B', 276, 76);
             const m = A.map((a, i) => a * (1 - v.t) + B[i] * v.t);
-            el.append(c.el, h('pre.code.wrap', { html: `mix(A, B, ${n(v.t, 2)})\n= A × ${n(1 - v.t, 2)} + B × ${n(v.t, 2)}\n= (${m.map((x2) => x2.toFixed(2)).join(', ')})  <span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;background:${css(m)}"></span>` }));
+            el.append(c.el, h('pre.math.wrap', { html: `mix(A, B, ${n(v.t, 2)})\n= A × ${n(1 - v.t, 2)} + B × ${n(v.t, 2)}\n= (${m.map((x2) => x2.toFixed(2)).join(', ')})  <span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;background:${css(m)}"></span>` }));
           },
         },
         {
           title: 'Inside: three weights',
           body: `<p>Inside the triangle, every point is a mix of <b>all three</b> corners:</p>
-<pre class="code">value = wA·A + wB·B + wC·C
-// with wA + wB + wC = 1</pre>
+<pre class="math">value = wA·A + wB·B + wC·C
+with wA + wB + wC = 1</pre>
 <p>The three numbers <b>(wA, wB, wC)</b> are the point's <b>barycentric coordinates</b>. Near A, wA is big. At the very centre all three are ⅓.</p>
 <div class="analogy">🧲 <b>Analogy:</b> three magnets at the corners, each pulling the colour towards its own. The closer you are to a magnet, the stronger its pull.</div>
 <p>Move the point around. Notice: with RGB corners, the colour <i>is</i> the weights!</p>`,
@@ -711,7 +763,7 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
             ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif';
             [['A', A], ['B', B], ['C', C]].forEach(([l, q2]) => ctx.fillText(l, q2[0] + (l === 'B' ? -18 : 6), q2[1] + (l === 'C' ? 8 : -6)));
             const mixed = mixC(cols, w);
-            el.append(c.el, h('pre.code.wrap', { html: `wA = ${w[0].toFixed(2)}   wB = ${w[1].toFixed(2)}   wC = ${w[2].toFixed(2)}\nsum = ${(w[0] + w[1] + w[2]).toFixed(2)}\n${inside ? `colour = ${w[0].toFixed(2)}·red + ${w[1].toFixed(2)}·green + ${w[2].toFixed(2)}·blue <span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;background:${css(mixed)}"></span>` : '<span style="color:#ff5c6c">a weight is negative → OUTSIDE → no fragment!</span>'}` }));
+            el.append(c.el, h('pre.math.wrap', { html: `wA = ${w[0].toFixed(2)}   wB = ${w[1].toFixed(2)}   wC = ${w[2].toFixed(2)}\nsum = ${(w[0] + w[1] + w[2]).toFixed(2)}\n${inside ? `colour = ${w[0].toFixed(2)}·red + ${w[1].toFixed(2)}·green + ${w[2].toFixed(2)}·blue <span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;background:${css(mixed)}"></span>` : '<span style="color:#ff5c6c">a weight is negative → OUTSIDE → no fragment!</span>'}` }));
           },
           after: '<div class="note">🔗 Link to rasterization: "all three weights ≥ 0" is <b>exactly</b> the inside test. The edge functions from the last concept <i>are</i> the (unnormalised) barycentric weights.</div>',
         },
@@ -736,7 +788,7 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
             ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fill();
             ctx.font = 'bold 13px sans-serif';
             [['A', A], ['B', B], ['C', C], ['P', p]].forEach(([l, q2]) => ctx.fillText(l, q2[0] + (l === 'B' ? -18 : 6), q2[1] + (l === 'C' ? 8 : -6)));
-            el.append(c.el, h('pre.code.wrap', { html: `<span style="color:#ff7a7a">wA = area(P,B,C) / area(A,B,C) = ${w[0].toFixed(2)}</span>\n<span style="color:#6fe58a">wB = area(P,C,A) / area(A,B,C) = ${w[1].toFixed(2)}</span>\n<span style="color:#7fa0ff">wC = area(P,A,B) / area(A,B,C) = ${w[2].toFixed(2)}</span>` }));
+            el.append(c.el, h('pre.math.wrap', { html: `<span style="color:#ff7a7a">wA = area(P,B,C) / area(A,B,C) = ${w[0].toFixed(2)}</span>\n<span style="color:#6fe58a">wB = area(P,C,A) / area(A,B,C) = ${w[1].toFixed(2)}</span>\n<span style="color:#7fa0ff">wC = area(P,A,B) / area(A,B,C) = ${w[2].toFixed(2)}</span>` }));
           },
         },
         {
@@ -873,7 +925,7 @@ void main() { gl_FragColor = texture2D(uTex, vUv); }</pre>
         {
           title: 'The z-test, step by step',
           body: `<p>At the start of a frame the depth buffer is cleared to <b>1.0</b> (= as far as possible). Then for every fragment:</p>
-<pre class="code">if (fragDepth < depthBuffer[pixel]) {   // closer?
+<pre class="math" data-label="Pseudocode · what the GPU hardware does">if (fragDepth < depthBuffer[pixel]) {   // closer?
   colorBuffer[pixel] = fragColor;        // win the pixel
   depthBuffer[pixel] = fragDepth;        // update the ticket
 } // else: discarded, nothing changes</pre>
@@ -906,7 +958,10 @@ for (int i = 0; i < 2; i++) {
 }
 col = c;`, uniforms: { uZ: v.z, uO: v.o },
           }),
-          code: (v) => `// red ball is NEARER (0.3), blue box is further (0.6)\ndraw ${v.o ? 'blue' : 'red'} first, then ${v.o ? 'red' : 'blue'}\nz-test ${v.z ? 'ON: closest wins → red in front' : `OFF: last drawn wins → ${v.o ? 'red' : 'blue'} on top`}`,
+          math: (v) => `red ball is NEARER (depth 0.3), blue box is further (0.6)
+draw ${v.o ? 'blue' : 'red'} first, then ${v.o ? 'red' : 'blue'}
+z-test ${v.z ? 'ON: closest wins → red in front' : `OFF: last drawn wins → ${v.o ? 'red' : 'blue'} on top`}`,
+          mathLabel: '🎬 What happens',
           after: '<div class="note">This only works for <b>opaque</b> surfaces. Transparent ones need the colour behind them already drawn, so order matters again (see the Blending topic).</div>',
         },
         {
@@ -931,7 +986,8 @@ float qA = floor(dA * steps), qB = floor(dB * steps);
 bool aWins = qA < qB || (qA == qB && hash(floor(uv * 60.0) + floor(uTime * 6.0)) > 0.5);
 col = aWins ? vec3(0.95, 0.3, 0.3) : vec3(0.3, 0.5, 1.0);`, uniforms: { uS: v.s },
           }),
-          code: (v) => `separation = ${f(v.s, 3)}  (one depth step = ${f(1 / 128, 4)})\n${v.s > 1 / 128 + 0.004 ? '→ always distinguishable: red wins cleanly' : '→ same depth step for many pixels: they fight!'}`,
+          mathLabel: '✏️ Worked numbers',
+          math: (v) => `separation = ${n3s(v.s)}   (one depth step = ${n3s(1 / 128, 4)})\n${v.s > 1 / 128 + 0.004 ? '→ always distinguishable: red wins cleanly' : '→ same depth step for many pixels: they fight!'}`,
           after: `<div class="tip"><b>Fixes:</b> move one surface away a bit, use a depth <b>offset/bias</b> (Unity <code>Offset -1, -1</code>, used for decals), or push the camera's <b>near plane</b> further out — depth precision is spent mostly close to the near plane.</div>`,
           quiz: { q: 'A decal is placed exactly on a wall and flickers. Why?', options: ['Both surfaces have the same depth, so the z-test can\'t decide', 'The decal texture is too small', 'The fragment shader is too slow'], answer: 0, explain: 'Classic z-fighting. Decals use a depth bias to always win.' },
         },
@@ -1048,7 +1104,7 @@ col = aWins ? vec3(0.95, 0.3, 0.3) : vec3(0.3, 0.5, 1.0);`, uniforms: { uS: v.s 
             ctx.fillRect(X(0), 30, X(Math.min(100, ms)) - X(0), 24);
             ctx.strokeStyle = '#fff'; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(X(16.7), 20); ctx.lineTo(X(16.7), 64); ctx.stroke(); ctx.setLineDash([]);
             ctx.fillStyle = '#fff'; ctx.font = '11px sans-serif'; ctx.fillText('16.7 ms (60 fps)', X(16.7) + 4, 16); ctx.fillText('0', 6, 80); ctx.fillText('100 ms', 255, 80);
-            el.append(c.el, h('pre.code.wrap', { html: `draw calls: ${calls}${v.i ? '  (instanced, ~500 per call)' : ''}\nCPU time:   ≈ ${ms.toFixed(1)} ms per frame` }));
+            el.append(c.el, h('pre.math.wrap', { html: `draw calls: ${calls}${v.i ? '  (instanced, ~500 per call)' : ''}\nCPU time:   ≈ ${ms.toFixed(1)} ms per frame` }));
           },
           after: '<div class="note">The GPU might draw all those trees easily. The <b>CPU</b> becomes the bottleneck just from <i>asking</i>. That\'s called being <b>CPU-bound</b> (or draw-call bound).</div>',
         },

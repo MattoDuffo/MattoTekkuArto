@@ -91,16 +91,29 @@ export default {
   blurb: 'Capture a trace, read the timeline, and find out exactly why a frame is slow or hitches.',
   cheatsheet: `
 <p><b>Capture</b> (packaged Development/Test build if you can — editor numbers are inflated):</p>
-<pre class="code">MyGame.exe -trace=default,memory,loadtime -statnamedevents
-MyGame.exe -trace=default -tracehost=&lt;your PC's IP&gt;   // stream from a device
-Trace.Send localhost   Trace.File   Trace.Stop   Trace.Bookmark &lt;name&gt;</pre>
+<pre class="code" data-lang="Command line · launch options · // lines are notes, don't type them">// record the default channels + memory + loading, with named events
+MyGame.exe -trace=default,memory,loadtime -statnamedevents
+// stream the trace from a device (phone, console) to your PC
+MyGame.exe -trace=default -tracehost=&lt;your PC's IP&gt;</pre>
+<pre class="code" data-lang="Unreal console · // lines are notes, don't type them">// start streaming to Insights on this PC
+Trace.Send localhost
+// or record into a .utrace file instead
+Trace.File
+// stop recording
+Trace.Stop
+// drop a named marker you can jump to later
+Trace.Bookmark &lt;name&gt;</pre>
 <p>Editor: status-bar <b>Trace</b> menu (start/stop, channels, bookmark, screenshot). Open with <b>Unreal Insights</b> (Session Browser).</p>
 <p><b>Read</b>: Frames panel → click the tall bar → Timing view (one row per thread) → select the range → Timers (sort by <b>Exclusive</b>) → Callers/Callees.</p>
 <p><b>Bound?</b> Frame time ≈ the slowest of Game thread, Render thread, GPU. The busy row is the bottleneck; the others show waits. GPU-bound + <code>r.ScreenPercentage 50</code> helps a lot → pixel cost.</p>
 <p><b>Hitches</b>: PSO/shader creation (render/RHI thread, first time something appears), garbage collection (game thread), synchronous loads (game thread), spawning / initialising systems.</p>
-<pre class="code">TRACE_CPUPROFILER_EVENT_SCOPE(MyFunction);
+<pre class="code" data-lang="C++ · Unreal">// time this function: shows up as a named bar in the Timing view
+TRACE_CPUPROFILER_EVENT_SCOPE(MyFunction);
+// a marker at this moment in time
 TRACE_BOOKMARK(TEXT("Boss spawned"));
+// declare a counter (once, at file scope): a graph track named Game/Enemies
 TRACE_DECLARE_INT_COUNTER(Enemies, TEXT("Game/Enemies"));
+// set the counter's value (e.g. every frame)
 TRACE_COUNTER_SET(Enemies, Num);</pre>
 <p class="small dim">Menus and event names move a little between engine versions; the workflow stays the same.</p>`,
   concepts: [
@@ -133,12 +146,18 @@ TRACE_COUNTER_SET(Enemies, Num);</pre>
         {
           title: 'Recording a build: the honest numbers',
           body: `<p>For real numbers, profile a <b>packaged Development or Test build</b> (Shipping strips tracing by default). Launch it with command-line switches:</p>
-<pre class="code">MyGame.exe -trace=default,memory -statnamedevents
-MyGame.exe -trace=default -tracehost=192.168.1.20   // stream to your PC (consoles, phones)
+<pre class="code" data-lang="Command line · launch options · // lines are notes, don't type them">// record the default channels + memory, with named events
+MyGame.exe -trace=default,memory -statnamedevents
+// stream to your PC at this IP address (consoles, phones)
+MyGame.exe -trace=default -tracehost=192.168.1.20
+// save the trace to a file of your choice
 MyGame.exe -trace=default -tracefile=C:/Traces/boss.utrace</pre>
 <p>Or from the in-game console:</p>
-<pre class="code">Trace.Send localhost        // start streaming to Insights on this PC
-Trace.Bookmark BossFight    // drop a marker you can find later
+<pre class="code" data-lang="Unreal console · // lines are notes, don't type them">// start streaming to Insights on this PC
+Trace.Send localhost
+// drop a marker you can find later
+Trace.Bookmark BossFight
+// stop recording
 Trace.Stop</pre>`,
           after: '<div class="note">Record <b>short</b> traces (10–60 s) that contain the problem, and drop a bookmark just before it happens. Huge traces are slow to open and hard to read.</div>',
         },
@@ -592,9 +611,9 @@ Trace.Stop</pre>`,
         {
           title: 'Bookmarks make hitches easy to find',
           body: `<p>Drop markers at gameplay moments so you can jump straight to them:</p>
-<pre class="code">// C++
-TRACE_BOOKMARK(TEXT("Boss phase %d"), Phase);
-// console
+<pre class="code" data-lang="C++ · Unreal">// from code: a marker whose name includes the boss phase number
+TRACE_BOOKMARK(TEXT("Boss phase %d"), Phase);</pre>
+<pre class="code" data-lang="Unreal console · // lines are notes, don't type them">// from the console: a marker named DoorOpened
 Trace.Bookmark DoorOpened</pre>
 <p>"The hitch happens right after the <i>DoorOpened</i> bookmark" turns an hour of scrolling into one click. Trace screenshots help testers show what was on screen.</p>`,
         },
@@ -683,15 +702,18 @@ Trace.Bookmark DoorOpened</pre>
         {
           title: 'CPU scopes: make your code show up',
           body: `<p>By default you see engine events. Wrap your own code in a <b>scope</b> and it appears as a named bar (with children, inclusive/exclusive time and counts):</p>
-<pre class="code">#include "ProfilingDebugging/CpuProfilerTrace.h"
+<pre class="code" data-lang="C++ · Unreal">// the header that defines the trace scope macros
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
+// the function we want to measure
 void AEnemySpawner::SpawnWave()
 {
+    // start a named bar here; it ends at the closing }
     TRACE_CPUPROFILER_EVENT_SCOPE(AEnemySpawner::SpawnWave);
-    ...
+    // … the function's work …
 }
 
-// a name built at runtime
+// a scope whose name is a string (e.g. built at runtime)
 TRACE_CPUPROFILER_EVENT_SCOPE_STR("Spawner: heavy path");
 
 // also visible to other profilers (PIX, Razor...), with a colour
@@ -700,11 +722,12 @@ SCOPED_NAMED_EVENT(SpawnWave, FColor::Orange);</pre>`,
         },
         {
           title: 'Bookmarks and counters',
-          body: `<pre class="code">// a marker at a moment in time
+          body: `<pre class="code" data-lang="C++ · Unreal">// a marker at a moment in time (with the wave number in its name)
 TRACE_BOOKMARK(TEXT("Wave %d started"), WaveIndex);
 
-// a value drawn as a graph track in the Timing view
+// declare a value drawn as a graph track in the Timing view (once, at file scope)
 TRACE_DECLARE_INT_COUNTER(EnemiesAlive, TEXT("Game/EnemiesAlive"));
+// update it with the current number of enemies (e.g. every frame)
 TRACE_COUNTER_SET(EnemiesAlive, Enemies.Num());</pre>
 <p>Counters answer "the frame got slow <b>when</b> what got big?" — enemies alive, active particles, projectiles. You see the graph right next to the threads.</p>`,
           visual: (el) => {
@@ -723,8 +746,10 @@ TRACE_COUNTER_SET(EnemiesAlive, Enemies.Num());</pre>
         {
           title: 'GPU scopes (for render code)',
           body: `<p>Your own render passes (in C++, e.g. a custom scene view extension) can show up on the GPU track and in ProfileGPU:</p>
-<pre class="code">RDG_EVENT_SCOPE(GraphBuilder, "MyOutlinePass");
-RDG_GPU_STAT_SCOPE(GraphBuilder, MyOutlinePass);   // needs DECLARE_GPU_STAT(MyOutlinePass)</pre>
+<pre class="code" data-lang="C++ · Unreal">// name the GPU work that follows (shows in the GPU track and ProfileGPU)
+RDG_EVENT_SCOPE(GraphBuilder, "MyOutlinePass");
+// also time it as a GPU stat (needs DECLARE_GPU_STAT(MyOutlinePass) at file scope)
+RDG_GPU_STAT_SCOPE(GraphBuilder, MyOutlinePass);</pre>
 <p>You can't put a scope around a single <b>material</b> — materials run inside the engine's passes. For materials, measure the pass and A/B test.</p>`,
         },
         {

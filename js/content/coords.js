@@ -1,5 +1,10 @@
 // Topic 2 — Coordinates & UVs: where am I on the image?
-import { tf, q, distinct, BW, G, f, n, nv, shaderView, canvas2d } from './_kit.js';
+import { tf, q, distinct, BW, G, f, n, nv, shaderView, canvas2d, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
+
+/** Commented uRes declaration for snippets. */
+const RES = uniform('vec2', 'uRes', 'screen size in pixels (width, height), set by the app');
+const MAIN = '// ── inside main() ──';
+const WORKED = '✏️ Worked numbers · not shader code';
 
 // ---------------------------------------------------------------- helpers
 const fmt2 = (x) => n(x, 2);
@@ -153,15 +158,34 @@ export default {
   cheatsheet: `
 <p><b>uv</b> = the pixel's position as a fraction: <code>uv.x</code> 0 (left) → 1 (right), <code>uv.y</code> 0 (bottom) → 1 (top). Origin <b>bottom-left</b>.</p>
 <p><b>UV as colour</b>: <code>col = vec3(uv, 0.0)</code> → black (0,0), red (1,0), green (0,1), yellow (1,1).</p>
-<pre class="code">vec2 p = uv - 0.5;        // -0.5..0.5, centre = (0,0)
-vec2 p = uv * 2.0 - 1.0;  // -1..1, centre = (0,0)
-float r = remap(x, a, b, c, d); // a..b → c..d</pre>
+<pre class="code">${FRAG_TOP}
+
+${decl('remap')}
+
+${MAIN_START}
+// centre (0, 0) in the middle; range −0.5 .. 0.5
+vec2 p = uv - 0.5;
+// centre in the middle AND range −1 .. 1
+vec2 q = uv * 2.0 - 1.0;
+// any range a..b → c..d: here uv.x from 0..1 to −1..1
+float r = remap(uv.x, 0.0, 1.0, -1.0, 1.0);</pre>
 <p><b>Aspect ratio</b>: uv squashes on non-square screens. Fix by making x and y use the same unit:</p>
-<pre class="code">float aspect = uRes.x / uRes.y;
-vec2 p = uv - 0.5;   // centre FIRST
-p.x *= aspect;       // then fix</pre>
+<pre class="code">${FRAG_TOP}
+${RES}
+
+${MAIN_START}
+// width ÷ height: how many "heights" wide the screen is
+float aspect = uRes.x / uRes.y;
+// centre FIRST, so the stretch grows out from the middle
+vec2 p = uv - 0.5;
+// then fix: x now uses the same unit as y (the screen height)
+p.x *= aspect;</pre>
 <p><b>Pixels</b>: <code>gl_FragCoord.xy</code> is the pixel centre in pixels (bottom-left pixel = (0.5, 0.5)). <code>uv = gl_FragCoord.xy / uRes</code>.</p>
-<pre class="code">// centred + aspect-correct in one line (y goes -1..1)
+<pre class="code">${RES}
+
+${MAIN}
+// centred + aspect-correct in one line (y goes −1..1).
+// gl_FragCoord.xy (built in) = this pixel's position in pixels
 vec2 p = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;</pre>
 <p>Engines: HLSL/DirectX textures often have <b>v pointing down</b> (origin top-left). ShaderToy: <code>fragCoord / iResolution.xy</code>.</p>`,
   concepts: [
@@ -206,7 +230,9 @@ col = mix(col, vec3(0.45, 1.0, 0.6), ly);
 col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
             uniforms: { uP: [v.u, v.v] },
           }),
-          code: (v) => `vec2 pos = vec2(${f(v.u, 2)}, ${f(v.v, 2)});\n// ${Math.round(v.u * 100)}% of the way across,\n// ${Math.round(v.v * 100)}% of the way up`,
+          code: (v) => `// the dot's address: ${Math.round(v.u * 100)}% of the way across,
+// ${Math.round(v.v * 100)}% of the way up
+vec2 pos = vec2(${f(v.u, 2)}, ${f(v.v, 2)});`,
           quiz: { q: 'A pixel at uv (0.9, 0.1) is near which corner?', options: ['Bottom-right', 'Top-right', 'Bottom-left', 'Top-left'], answer: 0, explain: 'x = 0.9 → far right. y = 0.1 → near the bottom.' },
         },
         {
@@ -349,7 +375,12 @@ col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
             { name: 'g', label: 'use uv.y as green (0 = off, 1 = on)', min: 0, max: 1, step: 1, value: 0 },
           ],
           shader: (v) => ({ frag: 'col = vec3(uv.x * uR, uv.y * uG, 0.0);', uniforms: { uR: v.r, uG: v.g } }),
-          code: (v) => `col = vec3(${v.r ? 'uv.x' : '0.0'}, ${v.g ? 'uv.y' : '0.0'}, 0.0);`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// red = ${v.r ? 'uv.x (grows to the right)' : '0 (off)'}, green = ${v.g ? 'uv.y (grows upwards)' : '0 (off)'}, blue = 0
+col = vec3(${v.r ? 'uv.x' : '0.0'}, ${v.g ? 'uv.y' : '0.0'}, 0.0);
+${MAIN_END}`,
         },
         {
           title: 'The four corners',
@@ -357,7 +388,12 @@ col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
 <ul><li>(0,0) → <code>vec3(0,0,0)</code> <b>black</b></li><li>(1,0) → <code>vec3(1,0,0)</code> <b style="color:#ff6060">red</b></li><li>(0,1) → <code>vec3(0,1,0)</code> <b style="color:#60ff60">green</b></li><li>(1,1) → <code>vec3(1,1,0)</code> <b style="color:#ffff60">yellow</b></li></ul>
 <div class="note">Why yellow? Screens add <i>light</i>: full red light + full green light looks yellow to our eyes.</div>`,
           shader: { frag: 'col = vec3(uv, 0.0);' },
-          code: 'col = vec3(uv, 0.0); // vec3(uv.x, uv.y, 0.0)',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// red = uv.x, green = uv.y, blue = 0 (same as vec3(uv.x, uv.y, 0.0))
+col = vec3(uv, 0.0);
+${MAIN_END}`,
           quiz: { q: 'In <code>vec3(uv, 0.0)</code>, what colour is the middle of the top edge, uv (0.5, 1)?', options: ['Yellow-green (0.5, 1, 0)', 'Red (1, 0, 0)', 'Grey (0.5, 0.5, 0.5)'], answer: 0, explain: 'red = 0.5, green = 1, blue = 0: a lime/yellow-green.' },
         },
         {
@@ -372,7 +408,10 @@ col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
             { spec: (v) => ({ frag: 'col = vec3(uv, 0.0);\nfloat d = length(uv - uP);\ncol = mix(col, vec3(1.0), step(abs(d - 0.04), 0.008));', uniforms: { uP: [v.u, v.v] } }), label: 'the uv picture' },
             { spec: (v) => ({ frag: 'col = vec3(uP, 0.0);', uniforms: { uP: [v.u, v.v] } }), label: 'colour at the dot' },
           ],
-          code: (v) => `// colour at the dot:\nvec3(${f(v.u, 2)}, ${f(v.v, 2)}, 0.0)\n//   red ↑ = uv.x   green ↑ = uv.y`,
+          mathLabel: WORKED,
+          math: (v) => `colour at the dot = (${n(v.u, 2)}, ${n(v.v, 2)}, 0)
+red   = uv.x = ${n(v.u, 2)}
+green = uv.y = ${n(v.v, 2)}`,
         },
         {
           title: 'Debugging with uv colours',
@@ -386,7 +425,13 @@ col = mix(col, vec3(1.0, 0.83, 0.47), step(length(uv - uP), 0.03));`,
           body: `<p>The third channel (blue) is free. Fill it with a constant and every corner shifts: black becomes blue, yellow becomes white.</p>`,
           controls: [{ name: 'b', label: 'blue', min: 0, max: 1, step: 0.01, value: 1 }],
           shader: (v) => ({ frag: 'col = vec3(uv, uB);', uniforms: { uB: v.b } }),
-          code: (v) => `col = vec3(uv, ${f(v.b, 2)});\n// (0,0) → vec3(0, 0, ${n(v.b, 2)})   (1,1) → vec3(1, 1, ${n(v.b, 2)})`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// red = uv.x, green = uv.y, blue = a fixed ${n(v.b, 2)} everywhere
+// corner (0,0) → (0, 0, ${n(v.b, 2)}), corner (1,1) → (1, 1, ${n(v.b, 2)})
+col = vec3(uv, ${f(v.b, 2)});
+${MAIN_END}`,
           quiz: { q: 'With <code>col = vec3(uv, 1.0)</code>, what colour is the top-right corner?', options: ['White', 'Yellow', 'Blue', 'Black'], answer: 0, explain: '(1, 1, 1) = all three lights full on = white.' },
         },
       ],
@@ -498,7 +543,15 @@ float axis = step(abs(p.x), 0.006) + step(abs(p.y), 0.006);
 col = mix(col, vec3(1.0), min(axis, 1.0));`,
             uniforms: { uO: v.o },
           }),
-          code: (v) => `vec2 p = uv - ${f(v.o, 2)};\n// p goes from ${n(-v.o, 2)} to ${n(1 - v.o, 2)}\ncol = vec3(p, 0.0);`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// shift every position so p = (0, 0) where uv = ${n(v.o, 2)};
+// p now goes from ${n(-v.o, 2)} to ${n(1 - v.o, 2)}
+vec2 p = uv - ${f(v.o, 2)};
+// show p as red/green (negative numbers show as black)
+col = vec3(p, 0.0);
+${MAIN_END}`,
           after: '<div class="note">Notice the bottom-left quarter is black: p is <b>negative</b> there, and negative colours show as black. The numbers are still there — the screen just can\'t show them.</div>',
         },
         {
@@ -534,20 +587,46 @@ col = mix(col, vec3(1.0), min(axis, 1.0));`,
             });
             el.append(c.el);
           },
-          code: (v) => `p = uv * ${f(v.s, 2)} + (${f(v.o, 2)});\n// 0   → ${n(v.o, 2)}\n// 0.5 → ${n(0.5 * v.s + v.o, 2)}\n// 1   → ${n(v.s + v.o, 2)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// stretch the 0..1 range by ${n(v.s, 2)} (multiply), then slide it by ${n(v.o, 2)} (add)
+vec2 p = uv * ${f(v.s, 2)} + (${f(v.o, 2)});`,
+          mathLabel: WORKED,
+          math: (v) => `p = uv × ${n(v.s, 2)} + (${n(v.o, 2)})
+uv = 0   → p = ${n(v.o, 2)}
+uv = 0.5 → p = ${n(0.5 * v.s + v.o, 2)}
+uv = 1   → p = ${n(v.s + v.o, 2)}`,
           after: '<div class="note">Try s = 2, o = −1: you get the famous <b>−1 to 1</b> range with 0 in the middle.</div>',
         },
         {
           title: 'The two classics',
           body: `<p>You'll see these two lines in almost every shader:</p>
-<pre class="code">vec2 p = uv - 0.5;        // range -0.5 .. 0.5
-vec2 p = uv * 2.0 - 1.0;  // range -1.0 .. 1.0</pre>
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// (0, 0) in the centre; range −0.5 .. 0.5
+vec2 p = uv - 0.5;
+// (0, 0) in the centre; range −1.0 .. 1.0
+vec2 q = uv * 2.0 - 1.0;</pre>
 <p>Both put (0,0) in the centre. The second is also <b>twice as big</b>, so the edges are at exactly ±1 — handy because "1" is a nice round radius.</p>
 <p>Below: <code>length(p)</code> with p = uv·2−1. <code>length</code> gives the <b>distance of p from (0, 0)</b> — Pythagoras: √(p.x² + p.y²). Since (0, 0) is now the centre, it's the distance from the centre: 0 in the middle and exactly 1 at the middle of each edge.</p>
 <div class="note">So <code>length(p) &lt; r</code> is true for every pixel closer than r to the centre: that's how you draw a circle.</div>`,
           controls: [{ name: 'r', label: 'circle radius', min: 0.1, max: 1.4, step: 0.05, value: 1 }],
           shader: (v) => ({ frag: 'vec2 p = uv * 2.0 - 1.0;\nfloat d = length(p);\ncol = vec3(d * 0.6);\ncol = mix(col, vec3(1.0, 0.8, 0.3), step(abs(d - uR), 0.012));', uniforms: { uR: v.r } }),
-          code: (v) => `vec2 p = uv * 2.0 - 1.0;\nfloat d = length(p);  // 0 at centre, 1 at edge middles\n// yellow ring where d == ${f(v.r, 2)}`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// centre the position and stretch it to −1..1
+vec2 p = uv * 2.0 - 1.0;
+// distance from the centre: 0 in the middle, 1 at the middle of each edge
+float d = length(p);
+// dark in the middle, brighter further out
+col = vec3(d * 0.6);
+// yellow ring where d is (almost exactly) ${n(v.r, 2)}:
+// step(…) is 1 when d is within 0.012 of the radius
+col = mix(col, vec3(1.0, 0.8, 0.3), step(abs(d - ${f(v.r, 2)}), 0.012));
+${MAIN_END}`,
           quiz: { q: 'With <code>p = uv * 2.0 - 1.0</code>, what is p at the top-right corner?', options: ['(1, 1)', '(2, 2)', '(0.5, 0.5)', '(-1, -1)'], answer: 0, explain: 'uv (1,1) × 2 = (2,2), minus 1 = (1,1).' },
         },
         {
@@ -560,7 +639,7 @@ vec2 p = uv * 2.0 - 1.0;  // range -1.0 .. 1.0</pre>
         {
           title: 'The general recipe: remap',
           body: `<p>"Take a value in range <b>a..b</b> and move it to range <b>c..d</b>" is so common it has a name: <b>remap</b>.</p>
-<pre class="code">remap(x, a, b, c, d) = c + (x - a) * (d - c) / (b - a)</pre>
+<pre class="math">remap(x, a, b, c, d) = c + (x − a) × (d − c) / (b − a)</pre>
 <p>In words: how far along a..b is x (0..1)? Then go that far along c..d. Below: remapping uv.x from 0..1 to c..d.</p>`,
           controls: [
             { name: 'c', label: 'new min c', min: -1, max: 1, step: 0.1, value: -1 },
@@ -570,7 +649,17 @@ vec2 p = uv * 2.0 - 1.0;  // range -1.0 .. 1.0</pre>
             fns: (v) => [{ f: (x) => G.mix(v.c, v.d, x), label: 'remap(x, 0, 1, c, d)' }, { f: (x) => x, color: '#4a4f63', dash: [4, 4] }],
             opts: { xmin: 0, xmax: 1, ymin: -1.2, ymax: 2.2 },
           },
-          code: (v) => `float y = remap(uv.x, 0.0, 1.0, ${f(v.c, 2)}, ${f(v.d, 2)});\n// 0 → ${n(v.c, 2)},  0.5 → ${n((v.c + v.d) / 2, 2)},  1 → ${n(v.d, 2)}`,
+          code: (v) => `${FRAG_TOP}
+
+${decl('remap')}
+
+${MAIN_START}
+// move uv.x from the range 0..1 onto the range ${n(v.c, 2)}..${n(v.d, 2)}
+float y = remap(uv.x, 0.0, 1.0, ${f(v.c, 2)}, ${f(v.d, 2)});`,
+          mathLabel: WORKED,
+          math: (v) => `uv.x = 0   → y = ${n(v.c, 2)}
+uv.x = 0.5 → y = ${n((v.c + v.d) / 2, 2)}
+uv.x = 1   → y = ${n(v.d, 2)}`,
           after: '<div class="tip">Unity Shader Graph has a <b>Remap</b> node. Unreal has <b>ConstantBiasScale</b> (add, then multiply) and a RemapValueRange function. <code>uv * 2 - 1</code> is a remap from 0..1 to −1..1.</div>',
         },
       ],
@@ -712,7 +801,13 @@ col = mix(col, vec3(1.0, 0.8, 0.3), step(length(p), 0.25));`;
             wrap.append(shaderView(spec, { size: 150, caption: 'square' }), shaderView(spec, { size: 300, height: 150, caption: '2:1 screen' }));
             el.append(wrap);
           },
-          code: 'if (length(uv - 0.5) < 0.3) col = yellow;\n// a "circle" of radius 0.3 … in uv units',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// closer than 0.3 to the centre (0.5, 0.5) → yellow:
+// a "circle" of radius 0.3 … measured in uv units
+if (length(uv - 0.5) < 0.3) col = vec3(1.0, 0.8, 0.3);
+${MAIN_END}`,
         },
         {
           title: 'A rubber sheet',
@@ -726,14 +821,26 @@ col = mix(col, vec3(1.0, 0.8, 0.3), step(length(p), 0.25));`;
             d.append(shaderView(spec, { size: W, height: H }));
             el.append(d);
           },
-          code: (v) => `// screen ${Math.round(v.a * 600)} × 600 px\nfloat aspect = uRes.x / uRes.y; // = ${n(v.a, 2)}\n// no fix yet → oval`,
+          code: (v) => `${RES}
+
+${MAIN}
+// width ÷ height: this screen is ${Math.round(v.a * 600)} × 600 px, so aspect = ${n(v.a, 2)}
+// (not used yet → the circle is still an oval)
+float aspect = uRes.x / uRes.y;`,
         },
         {
           title: 'The fix: p.x *= aspect',
           body: `<p>We want x and y measured in the <b>same unit</b>. Pick the height as the unit. A wide screen is <code>aspect</code> heights wide, so multiply x by the aspect:</p>
-<pre class="code">float aspect = uRes.x / uRes.y;
-vec2 p = uv - 0.5;   // centre first
-p.x *= aspect;       // now 1 unit of x = 1 unit of y in pixels</pre>
+<pre class="code">${FRAG_TOP}
+${RES}
+
+${MAIN_START}
+// width ÷ height: how many "heights" wide the screen is
+float aspect = uRes.x / uRes.y;
+// centre first, so the stretch grows out from the middle
+vec2 p = uv - 0.5;
+// now 1 unit of x = 1 unit of y in pixels
+p.x *= aspect;</pre>
 <p>Turn the fix on and drag the screen shape. The circle stays round!</p>`,
           controls: [
             { name: 'a', label: 'aspect', min: 0.5, max: 2.5, step: 0.05, value: 2 },
@@ -746,7 +853,20 @@ p.x *= aspect;       // now 1 unit of x = 1 unit of y in pixels</pre>
             d.append(shaderView(spec, { size: W, height: H }));
             el.append(d);
           },
-          code: (v) => `float aspect = uRes.x / uRes.y; // ${n(v.a, 2)}\nvec2 p = uv - 0.5;\n${v.fix ? '' : '// '}p.x *= aspect;   ${v.fix ? '// p.x now goes ' + n(-v.a / 2, 2) + ' .. ' + n(v.a / 2, 2) : '// fix is OFF'}\nif (length(p) < 0.3) col = yellow; // circle`,
+          code: (v) => `${FRAG_TOP}
+${RES}
+
+${MAIN_START}
+// width ÷ height (here ${n(v.a, 2)})
+float aspect = uRes.x / uRes.y;
+// centre first: p = (0, 0) in the middle
+vec2 p = uv - 0.5;
+${v.fix ? `// stretch x so it uses the same unit as y: p.x now goes ${n(-v.a / 2, 2)} .. ${n(v.a / 2, 2)}
+p.x *= aspect;` : `// the fix is OFF (commented out), so x and y use different units
+// p.x *= aspect;`}
+// closer than 0.3 to the centre → yellow circle
+if (length(p) < 0.3) col = vec3(1.0, 0.8, 0.3);
+${MAIN_END}`,
         },
         {
           title: 'Why centre first?',
@@ -767,10 +887,23 @@ p.x *= aspect;       // now 1 unit of x = 1 unit of y in pixels</pre>
         {
           title: 'Other ways to write it',
           body: `<p>You'll meet several versions. They all make x and y use the same unit:</p>
-<pre class="code">p.x *= uRes.x / uRes.y;      // unit = screen height
-p.y *= uRes.y / uRes.x;      // unit = screen width
-p = (uv - 0.5) * uRes / uRes.y;   // vector version
-p = (2.0*gl_FragCoord.xy - uRes) / uRes.y; // ShaderToy classic</pre>
+<pre class="code">${FRAG_TOP}
+${RES}
+
+${MAIN_START}
+// way 1 · unit = screen height: centre…
+vec2 p1 = uv - 0.5;
+// …then stretch x by width ÷ height
+p1.x *= uRes.x / uRes.y;
+// way 2 · unit = screen width: centre…
+vec2 p2 = uv - 0.5;
+// …then squash y by height ÷ width
+p2.y *= uRes.y / uRes.x;
+// way 3 · vector version: uRes / uRes.y = (aspect, 1), fixes x only
+vec2 p3 = (uv - 0.5) * uRes / uRes.y;
+// way 4 · ShaderToy classic: straight from the pixel position
+// (gl_FragCoord.xy, built in), y goes −1..1
+vec2 p4 = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;</pre>
 <div class="tip">Do you need this on a mesh? Usually <b>no</b>: a model's UVs are laid out by the artist to match the surface. Aspect fixes matter for <b>full-screen effects</b> and UI quads that aren't square.</div>`,
         },
       ],
@@ -900,16 +1033,30 @@ p = (2.0*gl_FragCoord.xy - uRes) / uRes.y; // ShaderToy classic</pre>
             for (let y = 0; y < 5; y++) ctx.fillText(String(y), 4, Y0 + (4 - y) * S + S / 2 + 4);
             el.append(c.el);
           },
-          code: (v) => `// uRes = vec2(8.0, 5.0)\ngl_FragCoord.xy = (${n(v.x + 0.5)}, ${n(v.y + 0.5)})  // centre of pixel ${v.x},${v.y}\nuv = gl_FragCoord.xy / uRes\n   = (${n((v.x + 0.5) / 8)}, ${n((v.y + 0.5) / 5)})`,
+          mathLabel: WORKED,
+          math: (v) => `uRes            = (8, 5)        screen size in pixels
+gl_FragCoord.xy = (${n(v.x + 0.5)}, ${n(v.y + 0.5)})    centre of pixel ${v.x}, ${v.y}
+uv = gl_FragCoord.xy / uRes
+   = (${n(v.x + 0.5)} / 8, ${n(v.y + 0.5)} / 5)
+   = (${n((v.x + 0.5) / 8)}, ${n((v.y + 0.5) / 5)})`,
         },
         {
           title: 'Divide by the resolution',
           body: `<p>To turn pixels into a 0..1 fraction, divide by the screen size <code>uRes</code> (in pixels):</p>
-<pre class="code">vec2 uv = gl_FragCoord.xy / uRes;</pre>
+<pre class="code">${RES}
+
+${MAIN}
+// this pixel's centre in pixels (gl_FragCoord.xy, built in)
+// ÷ screen size in pixels = a 0..1 fraction
+vec2 uv = gl_FragCoord.xy / uRes;</pre>
 <p>This is <b>exactly</b> how uv is made for full-screen effects. Below, the divisor is a slider. Too small and almost everything is above 1 (white/yellow). When it equals the canvas size (a few hundred pixels) you get the normal uv picture.</p>`,
           controls: [{ name: 'd', label: 'divide by (pixels)', min: 1, max: 600, step: 1, value: 40 }],
           shader: (v) => ({ frag: 'col = vec3(gl_FragCoord.xy / uD, 0.0);', uniforms: { uD: v.d } }),
-          code: (v) => `col = vec3(gl_FragCoord.xy / ${f(v.d)}, 0.0);\n// pixels further than ${v.d} px from the edge → value > 1 → full red/green`,
+          code: (v) => `${MAIN}
+// red/green = pixel position (gl_FragCoord.xy, built in) ÷ ${v.d};
+// pixels further than ${v.d} px from the edge → value > 1 → full red/green
+vec3 col = vec3(gl_FragCoord.xy / ${f(v.d)}, 0.0);
+${MAIN_END}`,
           after: '<div class="note">uv = "pixel position ÷ screen size". Pixels are the raw count; uv is the percentage.</div>',
         },
         {
@@ -924,7 +1071,13 @@ p = (2.0*gl_FragCoord.xy - uRes) / uRes.y; // ShaderToy classic</pre>
           body: `<p>Here's a checkerboard with squares of a fixed size in <b>pixels</b>. It stays the same pixel size whatever the canvas size — perfect for crisp, retro or dither patterns.</p>`,
           controls: [{ name: 's', label: 'square size (px)', min: 2, max: 40, step: 1, value: 16 }],
           shader: (v) => ({ frag: 'vec2 cell = floor(gl_FragCoord.xy / uS);\ncol = vec3(mod(cell.x + cell.y, 2.0));', uniforms: { uS: v.s } }),
-          code: (v) => `vec2 cell = floor(gl_FragCoord.xy / ${f(v.s)}); // which ${v.s}px square?\ncol = vec3(mod(cell.x + cell.y, 2.0));`,
+          code: (v) => `${MAIN}
+// which ${v.s}px square this pixel is in (column, row):
+// pixel position (gl_FragCoord.xy, built in) ÷ ${v.s}, rounded down
+vec2 cell = floor(gl_FragCoord.xy / ${f(v.s)});
+// column + row even → 0 (black), odd → 1 (white)
+vec3 col = vec3(mod(cell.x + cell.y, 2.0));
+${MAIN_END}`,
           after: '<div class="tip">One pixel in uv units is <code>1.0 / uRes</code> — the size of a "texel step" used for blurs and outlines.</div>',
         },
         {
@@ -936,7 +1089,12 @@ p = (2.0*gl_FragCoord.xy - uRes) / uRes.y; // ShaderToy classic</pre>
 <li><b>HLSL</b>: <code>SV_Position</code> is the equivalent of <code>gl_FragCoord</code> (origin top-left in DirectX!).</li></ul>
 <p>The centred, aspect-correct one-liner you'll see everywhere:</p>`,
           shader: { frag: 'vec2 p = (2.0 * gl_FragCoord.xy - uRes) / uRes.y; // -1..1 in y\ncol = vec3(0.5 + 0.5 * p, 0.5) * step(length(p), 0.8);' },
-          code: 'vec2 p = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;\n// centre = (0,0), y from -1 to 1, x aspect-correct',
+          code: `${RES}
+
+${MAIN}
+// pixel position (gl_FragCoord.xy, built in) × 2 − uRes puts (0, 0) in the centre;
+// ÷ height makes y go −1..1 and keeps x in the same unit (aspect-correct)
+vec2 p = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;`,
         },
       ],
       games: [

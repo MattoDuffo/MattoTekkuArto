@@ -170,7 +170,24 @@ pre.code {
   padding: 10px 12px; margin: 10px 0; overflow-x: auto; white-space: pre; color: #d8dbe8;
   -webkit-overflow-scrolling: touch;
 }
-pre.code.wrap { white-space: pre-wrap; word-break: break-word; }
+pre.code.wrap, .lesson-body pre.code { white-space: pre-wrap; word-break: break-word; }
+/* Real shader code carries a language badge; maths/pseudocode (pre.math) looks clearly different. */
+pre.code::before {
+  content: 'GLSL · shader code'; display: block; margin: -2px 0 6px;
+  font: 600 10.5px/1.4 var(--sans, system-ui); letter-spacing: .06em; text-transform: uppercase; color: #7c8cff;
+}
+pre.code[data-lang]::before { content: attr(data-lang); }
+.opt pre.code::before, .chip pre.code::before, .gloss pre.code::before, pre.code.plain::before { display: none; }
+pre.math {
+  font-family: var(--mono); font-size: 14px; line-height: 1.55; color: #f3e9d2;
+  background: #1d1912; border: 1px dashed #6b5a35; border-left: 4px solid #e0b252; border-radius: 6px;
+  padding: 8px 12px; margin: 10px 0; white-space: pre-wrap; word-break: break-word;
+}
+pre.math::before {
+  content: '✏️ Maths · not shader code'; display: block; margin-bottom: 4px;
+  font: 600 10.5px/1.4 var(--sans, system-ui); letter-spacing: .06em; text-transform: uppercase; color: #e0b252;
+}
+pre.math[data-label]::before { content: attr(data-label); }
 .tk-kw { color: #ff7ab2; }
 .tk-ty { color: #6bdfff; }
 .tk-fn { color: #ffd479; }

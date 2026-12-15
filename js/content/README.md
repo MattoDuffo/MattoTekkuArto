@@ -90,6 +90,46 @@ Everything visual is a **spec** object rendered by the shared WebGL1 renderer (G
   `gl_FragColor` and use `vUv` yourself).
 * Anything using `uTime` animates automatically.
 
+## Code snippets (lessons & cheat sheets)
+
+The learner must never need prior knowledge to read a snippet. Run `node tools/audit-snippets.mjs [topicId]`
+— it must report 0 problems.
+
+**1. Shader code vs maths: two different looks.**
+
+* Real shader code → `code:` on a slide, or `<pre class="code">` in html. It gets a **GLSL** badge.
+  Not GLSL (HLSL, Unreal Custom node…)? Set `codeLang: 'HLSL · Unity'` or `<pre class="code" data-lang="HLSL · Unity">`.
+* Anything that is **not** code you could paste into a shader — formulas, worked numbers,
+  plain-language pseudocode, CPU-script logic — → `math:` on a slide (with optional `mathLabel`), or
+  `<pre class="math">` (optionally `data-label="Pseudocode · not shader code"`). It is shown in an
+  amber "Maths · not shader code" box and is not highlighted. In `visual()` code use `h('pre.math', …)`.
+* Never mix: a GLSL block must be valid GLSL (no `normal from the slope of the height;` lines).
+  Put the explanation in a comment, or show the real code.
+
+**2. Context: declare everything the snippet uses.**
+
+* Uniforms / varyings / attributes: declared in the snippet, with a comment saying where the value comes from
+  (`uniform('float', 'uFill', 'fill height (a material setting)')`).
+* `uv` / `col`: start with `${FRAG_TOP}` … `${MAIN_START}` and end with `${MAIN_END}` (from `_kit.js`).
+  Vertex snippets declare their attributes/uniforms/varyings the same way (`attribute vec3 aPos;` …).
+* Helper functions: every function that isn't a GLSL built-in is declared in the snippet. For the app's
+  helpers use `${decl('sdCircle', 'fbm')}` (commented definitions + their dependencies). For a
+  topic's own helpers, write the definition out (commented), or at least a commented prototype
+  (`float plotF(float x);`) when the body is shown elsewhere on the same slide.
+* `PI` / `TAU`: `${decl('PI')}`.
+
+**3. A comment for every line.** Put the comment on its **own line above** the code (phones are
+narrow; end-of-line comments wrap badly). End-of-line comments are fine only for very short lines.
+Lone braces need no comment. Say *what the line does and why*, in plain words, not a restatement
+of the syntax.
+
+**4. Game prompts are exempt.** Code shown as a game question (read the code → pick the image, fill
+the blank…) stays bare: comments there would give the answer away. Snippets in a game's `explain`
+follow the rules above.
+
+**5. Never change what renders.** A snippet string that is also fed to a shader spec or a game must
+not gain declarations (it would no longer compile). Make a separate display string instead.
+
 ## Lesson slides
 
 ```js
@@ -99,7 +139,10 @@ Everything visual is a **spec** object rendered by the shared WebGL1 renderer (G
   controls: [{ name: 'k', label: 'k', min: 0, max: 1, step: 0.01, value: 0.5 }],
   shader: (v) => ({ frag: 'col = vec3(step(uK, uv.x));', uniforms: { uK: v.k } }), // or a static spec
   shaders: [{ spec: specOrFn, label: 'html', caption: 'short' }],  // side by side (2 per row)
-  code: (v) => `col = vec3(step(${f(v.k)}, uv.x));`,             // or a static string
+  code: (v) => `col = vec3(step(${f(v.k)}, uv.x));`,             // or a static string (see "Code snippets")
+  codeLang: 'HLSL',                // optional badge when the code isn't GLSL
+  math: (v) => `y = ${f(v.k)} · x`,  // maths / worked numbers / pseudocode (amber box, not code)
+  mathLabel: '✏️ Worked numbers',   // optional badge text for the math box
   graph: { fns: (v) => [{ f: (x) => G.step(v.k, x), label: 'step' }], opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.1 } },
   visual: (el, v) => { /* any DOM / canvas, re-run on slider change */ },
   after: '<p>html under the demo</p>',

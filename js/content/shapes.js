@@ -1,5 +1,5 @@
 // Topic — Shapes & distance fields: circles, SDFs, soft edges, outlines, primitives, booleans, glow.
-import { tf, q, distinct, BW, f, n, G } from './_kit.js';
+import { tf, q, distinct, BW, f, n, G, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
 
 // ---------------------------------------------------------------- shared GLSL helpers
 // One defs string used by every shader in this topic (unused functions are free).
@@ -25,6 +25,43 @@ float lineMask(float d, float w){ return 1.0 - smoothstep(w - 0.003, w + 0.003, 
 float smin(float a, float b, float k){ k = max(k, 0.0001); float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
 `;
 const S = (frag, uniforms) => ({ frag, defs: D, ...(uniforms ? { uniforms } : {}) });
+
+// ---------------------------------------------------------------- display snippets
+// Commented copies of this topic's own helpers, for the code shown to the learner only
+// (never fed to a shader: the real ones live in D above).
+const SDFVIS = `// colour a signed distance so you can read it: blue inside,
+// orange outside, white on the edge, a dark line every 0.1
+vec3 sdfVis(float d) {
+  // pick orange outside (d > 0) or blue inside
+  vec3 c = d > 0.0 ? vec3(0.95, 0.6, 0.28) : vec3(0.35, 0.68, 1.0);
+  // darker near the edge, full brightness from 0.4 away
+  c *= 0.45 + 0.55 * min(abs(d) * 2.5, 1.0);
+  // how far d is from the nearest multiple of 0.1 (a contour line)
+  float m = abs(fract(d * 10.0 + 0.5) - 0.5) * 0.1;
+  // darken the pixels that sit on a contour line
+  c *= 0.45 + 0.55 * smoothstep(0.0015, 0.0045, m);
+  // white where d is almost 0: the shape's edge
+  return mix(vec3(1.0), c, smoothstep(0.003, 0.007, abs(d)));
+}`;
+const SMIN = `// smooth minimum: like min(a, b), but blends the two
+// when they are within k of each other (fills the crease)
+float smin(float a, float b, float k) {
+  // avoid dividing by 0 when k = 0
+  k = max(k, 0.0001);
+  // how much to favour a (1) or b (0); 0.5 where a = b
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  // blend the two, then dip a little lower in the blend zone
+  return mix(b, a, h) - k * h * (1.0 - h);
+}`;
+const SMIN_PROTO = `// smooth minimum (written out in full above)
+float smin(float a, float b, float k);`;
+// background colour used in snippets (the demos also draw a faint grid on it)
+const BG = 'vec3(0.09, 0.1, 0.15)';
+// one fragment shader: the app's inputs, then globals (helpers/uniforms), then main()
+const snip = (globals, body) => `${FRAG_TOP}${globals ? `\n\n${globals}` : ''}\n\n${MAIN_START}\n${body}\n${MAIN_END}`;
+// "paint colour c where d < 0, with a soft 1-pixel edge"
+const PAINT = (c, what = 'the shape') => `// paint ${what} (where d < 0) over the background, soft 1-pixel edge
+col = mix(col, ${c}, 1.0 - smoothstep(-0.004, 0.004, d));`;
 
 // ---------------------------------------------------------------- JS mirrors
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -119,12 +156,22 @@ export default {
   cheatsheet: `
 <p><b>Distance</b> from pixel to a point: <code>length(uv - c)</code>. Threshold it → a circle.</p>
 <p><b>Signed distance (SDF)</b>: <code>d = length(uv - c) - r</code> → <b>negative inside</b>, <b>0 on the edge</b>, <b>positive outside</b>.</p>
-<pre class="code">float d = sdCircle(uv - c, r);         // circle
-float d = sdBox(uv - c, halfSize);     // box (HALF width/height!)
-float d = sdSegment(uv, a, b) - t;     // capsule / thick line
-float m = 1.0 - smoothstep(-w, w, d);  // soft / anti-aliased mask
-float ring = abs(d) - t;               // outline of any shape
-col = mix(bg, fg, m);</pre>
+<pre class="code">${snip(decl('sdCircle', 'sdBox', 'sdSegment'), `// circle: centre (0.5, 0.5), radius 0.3
+float dCircle = sdCircle(uv - vec2(0.5), 0.3);
+// box: centre (0.5, 0.5), HALF width 0.3, HALF height 0.2
+float dBox = sdBox(uv - vec2(0.5), vec2(0.3, 0.2));
+// capsule (thick line): from (0.2, 0.2) to (0.8, 0.8), 0.04 thick each side
+float dCapsule = sdSegment(uv, vec2(0.2), vec2(0.8)) - 0.04;
+// pick the shape to draw (swap in dBox or dCapsule to try them)
+float d = dCircle;
+// soft mask: 1 inside, 0 outside, smooth over ±0.005 round the edge
+float m = 1.0 - smoothstep(-0.005, 0.005, d);
+// outline of any shape: negative within 0.01 of its edge
+float ring = abs(d) - 0.01;
+// shape colour over a dark background, using the mask
+col = mix(vec3(0.1), vec3(1.0, 0.7, 0.3), m);
+// white outline on top
+col = mix(col, vec3(1.0), 1.0 - smoothstep(-0.005, 0.005, ring));`)}</pre>
 <p><b>Combine</b>: union <code>min(a,b)</code>, intersection <code>max(a,b)</code>, subtract B from A <code>max(a,-b)</code>, smooth union <code>smin(a,b,k)</code>.</p>
 <p><b>Glow</b>: <code>0.02 / d</code> or <code>exp(-k * d)</code> for d &gt; 0.</p>
 <p>HLSL/Unity: same names (<code>length</code>, <code>smoothstep</code>, <code>abs</code>, <code>fwidth</code>). Shader Graph's Ellipse / Rectangle / Rounded Rectangle nodes are SDFs inside. TextMeshPro fonts store an SDF in a texture.</p>`,
@@ -138,7 +185,7 @@ col = mix(bg, fg, m);</pre>
         {
           title: 'How far is this pixel from a point?',
           body: `<p>Pick a point <code>c</code>. Every pixel can measure the distance from <b>itself</b> to <code>c</code>:</p>
-<pre class="code">float d = length(uv - c);</pre>
+<pre class="math">d = length(uv − c)</pre>
 <p><code>uv - c</code> is the little arrow from <code>c</code> to the pixel. <code>length()</code> is how long that arrow is.</p>
 <p>Here we just show <code>d</code> as brightness: <b>black right at c</b> (distance 0), brighter the further away. Move the point (red dot).</p>`,
           controls: [
@@ -146,14 +193,19 @@ col = mix(bg, fg, m);</pre>
             { name: 'cy', label: 'c.y', min: 0, max: 1, step: 0.01, value: 0.5 },
           ],
           shader: (v) => S('float d = length(uv - uC);\ncol = vec3(d);\ncol = mix(col, vec3(1.0, 0.2, 0.2), mark(uv, uC, 0.015));', { uC: [v.cx, v.cy] }),
-          code: (v) => `vec2 c = vec2(${f(v.cx, 2)}, ${f(v.cy, 2)});\nfloat d = length(uv - c); // distance from THIS pixel to c\ncol = vec3(d);             // 0 = black at c, brighter further away`,
+          code: (v) => snip('', `// the point c to measure from
+vec2 c = vec2(${f(v.cx, 2)}, ${f(v.cy, 2)});
+// distance from THIS pixel to c
+float d = length(uv - c);
+// show it as grey: 0 = black at c, brighter further away
+col = vec3(d);`),
           quiz: { q: 'Which pixel is the darkest?', options: ['The pixel right at c', 'The pixel at the top-right corner', 'All pixels are equally dark'], answer: 0, explain: 'At c the arrow uv − c has length 0 → brightness 0 → black.' },
         },
         {
           title: 'Pythagoras does the work',
           body: `<p>How does <code>length()</code> get the number? It's good old Pythagoras:</p>
-<pre class="code">length(v) = sqrt(v.x * v.x + v.y * v.y)</pre>
-<p>Drag the <b>white pixel</b> around. The blue line is the arrow <code>uv - c</code>; the code shows the actual numbers for that pixel.</p>
+<pre class="math">length(v) = √(v.x² + v.y²)</pre>
+<p>Drag the <b>white pixel</b> around. The blue line is the arrow <code>uv - c</code>; the box below shows the actual numbers for that pixel.</p>
 <div class="analogy">📏 <b>Analogy:</b> stick a pin at c. Every pixel holds a ruler to the pin and reads off a number. Every pixel does this at the same time, each with its own ruler.</div>`,
           controls: [
             { name: 'px', label: 'pixel uv.x', min: 0, max: 1, step: 0.01, value: 0.8 },
@@ -165,13 +217,14 @@ float s = sdSegment(uv, vec2(0.5), uP);
 col = mix(col, vec3(0.3, 0.8, 1.0), 1.0 - smoothstep(0.003, 0.007, s));
 col = mix(col, vec3(1.0, 0.25, 0.25), mark(uv, vec2(0.5), 0.015));
 col = mix(col, vec3(1.0), mark(uv, uP, 0.018));`, { uP: [v.px, v.py] }),
-          code: (v) => {
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => {
             const dx = r2(v.px - 0.5), dy = r2(v.py - 0.5);
-            return `// pixel p = (${f(v.px, 2)}, ${f(v.py, 2)}), centre c = (0.5, 0.5)
-vec2 a = p - c;          // (${f(dx, 2)}, ${f(dy, 2)})
-float d = length(a);     // sqrt(${f(dx, 2)}² + ${f(dy, 2)}²)
-                         // = sqrt(${f(dx * dx, 4)} + ${f(dy * dy, 4)})
-                         // = ${f(Math.hypot(dx, dy), 3)}`;
+            return `pixel p = (${f(v.px, 2)}, ${f(v.py, 2)}),  centre c = (0.5, 0.5)
+a = p − c = (${f(dx, 2)}, ${f(dy, 2)})
+d = length(a) = √(${f(dx, 2)}² + ${f(dy, 2)}²)
+  = √(${f(dx * dx, 4)} + ${f(dy * dy, 4)})
+  = ${f(Math.hypot(dx, dy), 3)}`;
           },
           after: '<div class="tip">💡 <code>distance(a, b)</code> is the same as <code>length(a - b)</code>. Same names in HLSL. In Unreal it\'s the <b>Distance</b> node, in Shader Graph <b>Distance</b> or <b>Length</b>.</div>',
         },
@@ -179,15 +232,18 @@ float d = length(a);     // sqrt(${f(dx, 2)}² + ${f(dy, 2)}²)
           title: 'From distance to a circle',
           body: `<p>What is a circle? <b>All the points closer than r to the centre.</b></p>
 <p>So each pixel just asks: "is my distance smaller than r?"</p>
-<pre class="code">float d = length(uv - vec2(0.5));
-col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
+<pre class="math">d = length(uv − (0.5, 0.5))
+colour = 1 − step(r, d)     → 1 inside, 0 outside</pre>
 <p><code>step(r, d)</code> is 0 while d &lt; r, and 1 once d ≥ r. <code>1.0 - </code> flips it so the inside is white. Left: the distance, with the ring where d = r. Right: the threshold.</p>`,
           controls: [{ name: 'r', label: 'radius r', min: 0.05, max: 0.6, step: 0.01, value: 0.3 }],
           shaders: [
             { spec: (v) => S('float d = length(uv - vec2(0.5));\ncol = vec3(d);\ncol = mix(col, vec3(1.0, 0.6, 0.2), lineMask(d - uR, 0.004));', { uR: v.r }), label: 'd (orange: d = r)' },
             { spec: (v) => S('float d = length(uv - vec2(0.5));\ncol = vec3(1.0 - step(uR, d));', { uR: v.r }), label: '1.0 - step(r, d)' },
           ],
-          code: (v) => `float d = length(uv - vec2(0.5));\ncol = vec3(1.0 - step(${f(v.r, 2)}, d));`,
+          code: (v) => snip('', `// distance from this pixel to the centre
+float d = length(uv - vec2(0.5));
+// step(r, d) is 0 while d < r, 1 after; "1.0 −" makes the inside white
+col = vec3(1.0 - step(${f(v.r, 2)}, d));`),
           after: '<div class="analogy">🐕 A dog on a leash of length r tied to a post: everywhere the dog can reach is the circle.</div>',
         },
         {
@@ -201,7 +257,13 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
             { name: 'r', label: 'r', min: 0.02, max: 0.5, step: 0.01, value: 0.2 },
           ],
           shader: (v) => S('col = bgCol(uv);\nif (length(uv - uC) < uR) col = vec3(1.0, 0.72, 0.3);', { uC: [v.cx, v.cy], uR: v.r }),
-          code: (v) => `col = background;\nif (length(uv - vec2(${f(v.cx, 2)}, ${f(v.cy, 2)})) < ${f(v.r, 2)})\n  col = vec3(1.0, 0.72, 0.3);`,
+          code: (v) => snip('', `// start with the dark background
+col = ${BG};
+// is this pixel closer to the centre c than the radius r?
+if (length(uv - vec2(${f(v.cx, 2)}, ${f(v.cy, 2)})) < ${f(v.r, 2)}) {
+  // yes: it's inside the circle, paint it orange
+  col = vec3(1.0, 0.72, 0.3);
+}`),
           after: '<p class="small dim">The faint grid lines are every 0.1 in uv, the brighter ones at 0.5.</p>',
           quiz: { q: 'A circle with c = (0.5, 0.5) and r = 0.5 touches…', options: ['All four edges of the square', 'Only the corners', 'Nothing — it is tiny'], answer: 0, explain: 'From the centre to each edge is exactly 0.5. The corners are ~0.71 away, so they stay outside.' },
         },
@@ -211,7 +273,17 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
 <p>The fix: scale x by the aspect ratio <i>before</i> measuring. The slider plays "screen stretch".</p>`,
           controls: [{ name: 'a', label: 'p.x *= aspect', min: 0.5, max: 2, step: 0.05, value: 1.5 }],
           shader: (v) => S('vec2 p = uv - 0.5;\np.x *= uA;\ncol = bgCol(uv);\nif (length(p) < 0.3) col = vec3(1.0, 0.72, 0.3);', { uA: v.a }),
-          code: (v) => `vec2 p = uv - 0.5;\np.x *= ${f(v.a, 2)}; // aspect = width / height\nif (length(p) < 0.3) col = orange;`,
+          code: (v) => snip('', `// position measured from the centre of the square
+vec2 p = uv - 0.5;
+// stretch x by the aspect ratio (width / height) before measuring
+p.x *= ${f(v.a, 2)};
+// start with the dark background
+col = ${BG};
+// closer than 0.3 to the centre?
+if (length(p) < 0.3) {
+  // yes: paint it orange
+  col = vec3(1.0, 0.72, 0.3);
+}`),
           after: '<div class="tip">In a full-screen effect you\'d write <code>p.x *= uRes.x / uRes.y;</code>. Unity: <code>_ScreenParams.x / _ScreenParams.y</code>.</div>',
         },
       ],
@@ -334,29 +406,37 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
         {
           title: 'Subtract the radius',
           body: `<p>Tiny change, huge idea. Instead of comparing <code>d &lt; r</code>, subtract:</p>
-<pre class="code">float d = length(uv - c) - r;</pre>
+<pre class="math">d = length(uv − c) − r</pre>
 <ul><li>Inside the circle, distance &lt; r → <b>d is negative</b></li>
 <li>Exactly on the edge → <b>d = 0</b></li>
 <li>Outside → <b>d is positive</b></li></ul>
 <p>Below: <b style="color:#ffa040">orange = positive</b>, <b style="color:#5aaeff">blue = negative</b>, brighter = bigger number.</p>`,
           controls: [{ name: 'r', label: 'r', min: 0.05, max: 0.5, step: 0.01, value: 0.3 }],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - uR;\ncol = d > 0.0 ? vec3(1.0, 0.6, 0.25) * d * 3.0 : vec3(0.3, 0.65, 1.0) * -d * 3.0;', { uR: v.r }),
-          code: (v) => `float d = length(uv - vec2(0.5)) - ${f(v.r, 2)};\n// d < 0: inside   d = 0: edge   d > 0: outside`,
+          code: (v) => snip('', `// distance to the centre, minus the radius:
+// d < 0 inside, d = 0 on the edge, d > 0 outside
+float d = length(uv - vec2(0.5)) - ${f(v.r, 2)};
+// orange outside, blue inside; the bigger the number, the brighter
+col = d > 0.0 ? vec3(1.0, 0.6, 0.25) * d * 3.0 : vec3(0.3, 0.65, 1.0) * -d * 3.0;`),
           after: '<div class="note">This number is called a <b>signed distance</b>. A function that gives it for every point is a <b>signed distance field (SDF)</b>.</div>',
         },
         {
           title: 'Read the number',
-          body: `<p>Drag the white probe. The code shows the signed distance <i>at that pixel</i>.</p>
+          body: `<p>Drag the white probe. The box below works out the signed distance <i>at that pixel</i>.</p>
 <p>The picture uses a "map" colouring we'll use a lot: <b>blue inside, orange outside, white line where d = 0</b>, and a thin dark line every 0.1.</p>`,
           controls: [
             { name: 'px', label: 'probe x', min: 0, max: 1, step: 0.01, value: 0.75 },
             { name: 'py', label: 'probe y', min: 0, max: 1, step: 0.01, value: 0.5 },
           ],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - 0.25;\ncol = sdfVis(d);\ncol = mix(col, vec3(0.0), mark(uv, uP, 0.022));\ncol = mix(col, vec3(1.0), mark(uv, uP, 0.015));', { uP: [v.px, v.py] }),
-          code: (v) => {
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => {
             const L = Math.hypot(v.px - 0.5, v.py - 0.5), d = L - 0.25;
             const where = Math.abs(d) < 0.006 ? 'ON the edge' : d < 0 ? 'INSIDE' : 'OUTSIDE';
-            return `float d = length(p - vec2(0.5)) - 0.25;\n//      = ${f(L, 3)} - 0.25\n//      = ${f(d, 3)}   → ${where}`;
+            return `probe p = (${f(v.px, 2)}, ${f(v.py, 2)})
+d = length(p − (0.5, 0.5)) − 0.25
+  = ${f(L, 3)} − 0.25
+  = ${f(d, 3)}   → ${where}`;
           },
           quiz: { q: 'At the very centre of this circle (r = 0.25), d is…', options: ['0.25', '−0.25', '0'], answer: 1, explain: 'length = 0 at the centre, so d = 0 − 0.25 = −0.25. The centre is the most "inside" point.' },
         },
@@ -367,7 +447,10 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
 <p>For a circle the lines are circles too, evenly spaced — because distance grows at the same speed in every direction.</p>`,
           controls: [{ name: 'r', label: 'r', min: 0.05, max: 0.45, step: 0.01, value: 0.3 }],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - uR;\ncol = sdfVis(d);', { uR: v.r }),
-          code: (v) => `float d = length(uv - vec2(0.5)) - ${f(v.r, 2)};\ncol = sdfVis(d); // helper: colour by sign, lines every 0.1`,
+          code: (v) => snip(SDFVIS, `// signed distance to a circle of radius ${f(v.r, 2)} at the centre
+float d = length(uv - vec2(0.5)) - ${f(v.r, 2)};
+// draw it as a map: blue inside, orange outside, lines every 0.1
+col = sdfVis(d);`),
           quiz: { q: 'A pixel sits on the 2nd dark line outside the white edge. Its d is…', options: ['0.2', '−0.2', '2.0'], answer: 0, explain: 'Lines are every 0.1 and outside is positive: 1st line 0.1, 2nd line 0.2.' },
         },
         {
@@ -376,7 +459,11 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
 <p>Move the slider to change how many bands per unit of distance.</p>`,
           controls: [{ name: 'k', label: 'bands per unit', min: 2, max: 30, step: 1, value: 10 }],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - 0.25;\ncol = vec3(fract(d * uK));', { uK: v.k }),
-          code: (v) => `float d = length(uv - vec2(0.5)) - 0.25;\ncol = vec3(fract(d * ${f(v.k, 0)})); // a new band every ${n(1 / v.k, 3)} of distance`,
+          code: (v) => snip('', `// signed distance to a circle of radius 0.25 at the centre
+float d = length(uv - vec2(0.5)) - 0.25;
+// fract keeps the part after the dot: a 0→1 ramp that restarts
+// every ${n(1 / v.k, 3)} of distance (each restart = a line)
+col = vec3(fract(d * ${f(v.k, 0)}));`),
           after: '<p class="small dim">Notice the band edge sits exactly on the circle\'s edge (d = 0) — fract restarts at every whole number, and 0 is one of them.</p>',
         },
         {
@@ -393,7 +480,7 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
         {
           title: 'The sdCircle helper',
           body: `<p>Because it's so common, it gets its own function (already available in this app):</p>
-<pre class="code">float sdCircle(vec2 p, float r) { return length(p) - r; }</pre>
+<pre class="code">${decl('sdCircle')}</pre>
 <p><code>p</code> is the pixel position <b>relative to the shape's centre</b>. To put the circle at c, you pass <code>uv - c</code>:</p>`,
           controls: [
             { name: 'cx', label: 'c.x', min: 0, max: 1, step: 0.01, value: 0.4 },
@@ -401,7 +488,11 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
             { name: 'r', label: 'r', min: 0.05, max: 0.4, step: 0.01, value: 0.2 },
           ],
           shader: (v) => S('col = sdfVis(sdCircle(uv - uC, uR));', { uC: [v.cx, v.cy], uR: v.r }),
-          code: (v) => `float d = sdCircle(uv - vec2(${f(v.cx, 2)}, ${f(v.cy, 2)}), ${f(v.r, 2)});\ncol = sdfVis(d);`,
+          code: (v) => snip(`${decl('sdCircle')}\n\n${SDFVIS}`, `// circle at c = (${f(v.cx, 2)}, ${f(v.cy, 2)}), radius ${f(v.r, 2)}:
+// uv − c = this pixel measured from the circle's centre
+float d = sdCircle(uv - vec2(${f(v.cx, 2)}, ${f(v.cy, 2)}), ${f(v.r, 2)});
+// draw it as a distance map
+col = sdfVis(d);`),
           quiz: { q: 'To move a shape to the RIGHT by 0.2, you…', options: ['subtract 0.2 from uv.x before calling it', 'add 0.2 to the result d', 'add 0.2 to r'], answer: 0, explain: 'sdCircle(uv − c, r): a bigger c.x means you subtract more, and the shape moves right. Adding to d would shrink it; adding to r grows it.' },
         },
       ],
@@ -504,7 +595,7 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
         {
           title: 'smoothstep across the edge',
           body: `<p>Instead of a hard jump at d = 0, ramp smoothly from d = −w to d = +w:</p>
-<pre class="code">float m = 1.0 - smoothstep(-w, w, d);</pre>
+<pre class="math">m = 1 − smoothstep(−w, w, d)</pre>
 <ul><li>d ≤ −w (well inside) → m = 1</li><li>d = 0 (the edge) → m = 0.5</li><li>d ≥ +w (well outside) → m = 0</li></ul>
 <p>The graph shows m as d goes from −0.3 to 0.3. Compare with the hard step (dashed).</p>`,
           controls: [{ name: 'w', label: 'edge width w', min: 0.005, max: 0.3, step: 0.005, value: 0.1 }],
@@ -515,7 +606,12 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
             ],
             opts: { xmin: -0.3, xmax: 0.3, ymin: -0.1, ymax: 1.1 },
           },
-          code: (v) => `float m = 1.0 - smoothstep(${f(-v.w, 3)}, ${f(v.w, 3)}, d);`,
+          code: (v) => `// soft mask from a signed distance d: 1 inside, 0 outside,
+// with a smooth ramp ${f(v.w, 3)} wide on each side of the edge
+float softMask(float d) {
+  // 0 at d = −w, 1 at d = +w; "1.0 −" flips it so inside is 1
+  return 1.0 - smoothstep(${f(-v.w, 3)}, ${f(v.w, 3)}, d);
+}`,
           after: '<div class="tip">Why not <code>smoothstep(w, -w, d)</code>? With the edges reversed the result is <b>undefined</b> in the GLSL spec (it happens to work on many GPUs, but not guaranteed). <code>1.0 - smoothstep(-w, w, d)</code> is safe everywhere.</div>',
         },
         {
@@ -524,13 +620,18 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
 <ul><li><b>Tiny w</b> (about one pixel): a crisp, clean, anti-aliased edge.</li><li><b>Big w</b>: a soft, blurry blob — great for vignettes, soft masks, fake shadows.</li></ul>`,
           controls: [{ name: 'w', label: 'w', min: 0.002, max: 0.25, step: 0.002, value: 0.06 }],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - 0.3;\nfloat m = 1.0 - smoothstep(-uW, uW, d);\ncol = mix(vec3(0.1, 0.11, 0.16), vec3(1.0, 0.72, 0.3), m);', { uW: v.w }),
-          code: (v) => `float d = length(uv - vec2(0.5)) - 0.3;\nfloat m = 1.0 - smoothstep(${f(-v.w, 3)}, ${f(v.w, 3)}, d);\ncol = mix(background, orange, m);`,
+          code: (v) => snip('', `// signed distance to a circle of radius 0.3 at the centre
+float d = length(uv - vec2(0.5)) - 0.3;
+// mask: 1 inside, 0 outside, ramping over ±${f(v.w, 3)} round the edge
+float m = 1.0 - smoothstep(${f(-v.w, 3)}, ${f(v.w, 3)}, d);
+// dark background where m = 0, orange where m = 1
+col = mix(vec3(0.1, 0.11, 0.16), vec3(1.0, 0.72, 0.3), m);`),
           quiz: { q: 'What is m exactly on the edge (d = 0)?', options: ['0', '0.5', '1'], answer: 1, explain: 'd = 0 is halfway between −w and +w, and smoothstep is 0.5 at its midpoint.' },
         },
         {
           title: 'm is a mask',
           body: `<p><code>m</code> is a number from 0 to 1 per pixel: a <b>mask</b>. Use it with <code>mix</code> to blend any two colours (or textures, or whole effects):</p>
-<pre class="code">col = mix(background, shapeColour, m);</pre>
+<pre class="math">colour = mix(background, shapeColour, m)</pre>
 <p>Use it as alpha, multiply lights by it, stack several masks — the same thing you do with masks in Photoshop or Substance.</p>`,
           controls: [
             { name: 'w', label: 'w', min: 0.002, max: 0.2, step: 0.002, value: 0.02 },
@@ -540,14 +641,31 @@ col = vec3(1.0 - step(r, d)); // 1 inside, 0 outside</pre>
             { spec: (v) => S('float d = length(uv - vec2(0.5)) - uR;\ncol = vec3(1.0 - smoothstep(-uW, uW, d));', { uW: v.w, uR: v.r }), label: 'mask m' },
             { spec: (v) => S('float d = length(uv - vec2(0.5)) - uR;\nfloat m = 1.0 - smoothstep(-uW, uW, d);\nvec3 bg = mix(vec3(0.1, 0.2, 0.5), vec3(0.6, 0.2, 0.4), uv.y);\nvec3 fg = mix(vec3(1.0, 0.9, 0.3), vec3(1.0, 0.4, 0.1), uv.x);\ncol = mix(bg, fg, m);', { uW: v.w, uR: v.r }), label: 'mix(bg, fg, m)' },
           ],
-          code: (v) => `float d = length(uv - vec2(0.5)) - ${f(v.r, 2)};\nfloat m = 1.0 - smoothstep(${f(-v.w, 3)}, ${f(v.w, 3)}, d);\ncol = mix(bg, fg, m);`,
+          code: (v) => snip('', `// signed distance to a circle of radius ${f(v.r, 2)} at the centre
+float d = length(uv - vec2(0.5)) - ${f(v.r, 2)};
+// the mask: 1 inside, 0 outside, soft over ±${f(v.w, 3)}
+float m = 1.0 - smoothstep(${f(-v.w, 3)}, ${f(v.w, 3)}, d);
+// background: blue at the bottom → purple at the top
+vec3 bg = mix(vec3(0.1, 0.2, 0.5), vec3(0.6, 0.2, 0.4), uv.y);
+// shape colour: yellow on the left → orange on the right
+vec3 fg = mix(vec3(1.0, 0.9, 0.3), vec3(1.0, 0.4, 0.1), uv.x);
+// background where m = 0, shape where m = 1, blended on the edge
+col = mix(bg, fg, m);`),
         },
         {
           title: 'Exactly one pixel: fwidth (optional)',
           body: `<p>A fixed w like 0.003 is "one pixel" only at one resolution. Zoom in and it gets blurry, zoom out and it gets jaggy.</p>
 <p><code>fwidth(d)</code> asks the GPU: <i>how much does d change from this pixel to its neighbour?</i> That's exactly one pixel's worth of distance, at any resolution.</p>
-<pre class="code">float w = fwidth(d);
-float m = 1.0 - smoothstep(-w, w, d);</pre>
+<pre class="code">// WebGL 1 only: switch fwidth on (must come before everything else)
+#extension GL_OES_standard_derivatives : enable
+${snip('', `// signed distance to a circle of radius 0.3 at the centre
+float d = length(uv - vec2(0.5)) - 0.3;
+// how much d changes from this pixel to the next = one pixel of distance
+float w = fwidth(d);
+// soft edge exactly one pixel wide on each side, at any zoom
+float m = 1.0 - smoothstep(-w, w, d);
+// white circle on black
+col = vec3(m);`)}</pre>
 <p>Slider = zoom. Left uses a fixed w, right uses fwidth: it stays crisp.</p>`,
           controls: [{ name: 'z', label: 'zoom', min: 1, max: 12, step: 0.1, value: 6 }],
           shaders: [
@@ -669,11 +787,17 @@ float m = 1.0 - smoothstep(-w, w, d);</pre>
         {
           title: 'Give the line some thickness',
           body: `<p>Now subtract a thickness <code>t</code>:</p>
-<pre class="code">float ring = abs(d) - t;</pre>
+<pre class="math">ring = abs(d) − t</pre>
 <p>This is negative where the pixel is <b>within t of the edge</b> — a band hugging the edge. And look: it's a brand new SDF (blue inside the band, white edges, orange outside)!</p>`,
           controls: [{ name: 't', label: 'thickness t', min: 0, max: 0.15, step: 0.005, value: 0.04 }],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - 0.28;\ncol = sdfVis(abs(d) - uT);', { uT: v.t }),
-          code: (v) => `float d = length(uv - vec2(0.5)) - 0.28;\nfloat ring = abs(d) - ${f(v.t, 3)};\n// the band is ${f(2 * v.t, 3)} wide: t on each side of the edge`,
+          code: (v) => snip(SDFVIS, `// signed distance to a circle of radius 0.28 at the centre
+float d = length(uv - vec2(0.5)) - 0.28;
+// distance to the edge line (sign dropped), minus the thickness t:
+// negative within t of the edge, so the band is ${f(2 * v.t, 3)} wide
+float ring = abs(d) - ${f(v.t, 3)};
+// draw the new SDF as a map (blue = inside the band)
+col = sdfVis(ring);`),
           quiz: { q: 'With t = 0.05, how wide is the ring band in total?', options: ['0.05', '0.1', '0.025'], answer: 1, explain: 't goes both inward and outward from the edge: 2 × 0.05 = 0.1.' },
         },
         {
@@ -684,35 +808,63 @@ float m = 1.0 - smoothstep(-w, w, d);</pre>
             { name: 't', label: 'thickness t', min: 0.005, max: 0.15, step: 0.005, value: 0.03 },
           ],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - uR;\nfloat ring = abs(d) - uT;\ncol = mix(bgCol(uv), vec3(0.4, 0.9, 1.0), 1.0 - smoothstep(-0.004, 0.004, ring));', { uR: v.r, uT: v.t }),
-          code: (v) => `float d = length(uv - vec2(0.5)) - ${f(v.r, 2)};\nfloat ring = abs(d) - ${f(v.t, 3)};\nfloat m = 1.0 - smoothstep(-0.004, 0.004, ring);\ncol = mix(background, cyan, m);`,
+          code: (v) => snip('', `// signed distance to a circle of radius ${f(v.r, 2)} at the centre
+float d = length(uv - vec2(0.5)) - ${f(v.r, 2)};
+// the ring: negative within ${f(v.t, 3)} of the circle's edge
+float ring = abs(d) - ${f(v.t, 3)};
+// mask: 1 inside the ring, 0 outside, soft 1-pixel edge
+float m = 1.0 - smoothstep(-0.004, 0.004, ring);
+// cyan ring on the dark background
+col = mix(${BG}, vec3(0.4, 0.9, 1.0), m);`),
         },
         {
           title: 'Outline ANY shape',
           body: `<p>The trick doesn't care what the shape is. Here's a box (we'll meet <code>sdBox</code> properly soon):</p>
-<pre class="code">float d = sdBox(uv - 0.5, vec2(0.3, 0.2));
-float outline = abs(d) - t;</pre>
+<pre class="math">d = sdBox(uv − 0.5, (0.3, 0.2))
+outline = abs(d) − t</pre>
 <p>Notice the outside corners come out <b>rounded</b> — because the distance from a corner point is round.</p>`,
           controls: [{ name: 't', label: 'thickness t', min: 0.005, max: 0.12, step: 0.005, value: 0.03 }],
           shader: (v) => S('float d = sdBox(uv - 0.5, vec2(0.3, 0.2));\ncol = mix(bgCol(uv), vec3(0.4, 0.9, 1.0), 1.0 - smoothstep(-0.004, 0.004, abs(d) - uT));', { uT: v.t }),
-          code: (v) => `float d = sdBox(uv - 0.5, vec2(0.3, 0.2));\nfloat outline = abs(d) - ${f(v.t, 3)};`,
+          code: (v) => snip(decl('sdBox'), `// signed distance to a box at the centre (half size 0.3 × 0.2)
+float d = sdBox(uv - 0.5, vec2(0.3, 0.2));
+// the outline: negative within ${f(v.t, 3)} of the box's edge
+float outline = abs(d) - ${f(v.t, 3)};
+// cyan outline on the dark background, soft 1-pixel edge
+col = mix(${BG}, vec3(0.4, 0.9, 1.0), 1.0 - smoothstep(-0.004, 0.004, outline));`),
           after: '<div class="tip">This is a cheap way to do UI outlines, selection highlights and "toon" ink lines on 2D shapes.</div>',
         },
         {
           title: 'Rings of rings',
           body: `<p>Since a ring is an SDF, you can ring it <b>again</b>:</p>
-<pre class="code">float r1 = abs(d) - 0.08;   // thick ring
-float r2 = abs(r1) - 0.015; // outline OF the ring → 2 thin rings</pre>
+<pre class="math">r1 = abs(d) − 0.08       ← a thick ring
+r2 = abs(r1) − 0.015     ← the outline OF that ring → 2 thin rings</pre>
 <p>Each <code>abs(...) - t</code> doubles the number of lines. Artists call this "onion" layering.</p>`,
           controls: [{ name: 'k', label: 'how many abs() layers', min: 0, max: 3, step: 1, value: 2 }],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - 0.3;\nif (uK > 0.5) d = abs(d) - 0.12;\nif (uK > 1.5) d = abs(d) - 0.05;\nif (uK > 2.5) d = abs(d) - 0.02;\ncol = mix(bgCol(uv), vec3(0.4, 0.9, 1.0), 1.0 - smoothstep(-0.004, 0.004, d));', { uK: v.k }),
-          code: (v) => ['float d = length(uv - vec2(0.5)) - 0.3;', 'd = abs(d) - 0.12;', 'd = abs(d) - 0.05;', 'd = abs(d) - 0.02;'].slice(0, v.k + 1).join('\n') + '\ncol = mix(bg, cyan, 1.0 - smoothstep(-0.004, 0.004, d));',
+          code: (v) => snip('', [
+            '// signed distance to a circle of radius 0.3 at the centre\nfloat d = length(uv - vec2(0.5)) - 0.3;',
+            '// ring it: a band 0.12 either side of the edge\nd = abs(d) - 0.12;',
+            '// ring the ring: the band\'s two edges become two bands\nd = abs(d) - 0.05;',
+            '// and again: every abs() doubles the lines\nd = abs(d) - 0.02;',
+          ].slice(0, v.k + 1).join('\n') + `\n// start with the dark background\ncol = ${BG};\n${PAINT('vec3(0.4, 0.9, 1.0)', 'cyan')}`),
         },
         {
           title: 'Fill + outline together',
           body: `<p>Layer colours with <code>mix</code>, bottom to top: background, then fill (where d &lt; 0), then outline (where the ring &lt; 0) on top.</p>`,
           controls: [{ name: 't', label: 'outline t', min: 0.005, max: 0.06, step: 0.005, value: 0.015 }],
           shader: (v) => S('float d = length(uv - vec2(0.5)) - 0.3;\nfloat fill = 1.0 - smoothstep(-0.004, 0.004, d);\nfloat line = 1.0 - smoothstep(-0.004, 0.004, abs(d) - uT);\ncol = bgCol(uv);\ncol = mix(col, vec3(1.0, 0.72, 0.3), fill);\ncol = mix(col, vec3(0.1, 0.05, 0.0), line);', { uT: v.t }),
-          code: (v) => `float fill = 1.0 - smoothstep(-0.004, 0.004, d);\nfloat line = 1.0 - smoothstep(-0.004, 0.004, abs(d) - ${f(v.t, 3)});\ncol = background;\ncol = mix(col, orange, fill);   // fill first\ncol = mix(col, darkBrown, line); // outline on top`,
+          code: (v) => snip('', `// signed distance to a circle of radius 0.3 at the centre
+float d = length(uv - vec2(0.5)) - 0.3;
+// fill mask: 1 inside the circle (soft 1-pixel edge)
+float fill = 1.0 - smoothstep(-0.004, 0.004, d);
+// outline mask: 1 within ${f(v.t, 3)} of the edge
+float line = 1.0 - smoothstep(-0.004, 0.004, abs(d) - ${f(v.t, 3)});
+// bottom layer: the dark background
+col = ${BG};
+// middle layer: orange fill
+col = mix(col, vec3(1.0, 0.72, 0.3), fill);
+// top layer: dark brown outline
+col = mix(col, vec3(0.1, 0.05, 0.0), line);`),
           quiz: { q: 'If you swap the order (outline first, then fill), what happens?', options: ['The inner half of the outline gets covered by the fill', 'Nothing changes', 'The shader fails to compile'], answer: 0, explain: 'The outline straddles the edge. The fill (d < 0) paints over its inner half, so the line looks thinner.' },
         },
       ],
@@ -808,14 +960,17 @@ float r2 = abs(r1) - 0.015; // outline OF the ring → 2 thin rings</pre>
         {
           title: 'A box SDF',
           body: `<p>Circles aren't the only shape with a distance function. Here's the box, already in this app:</p>
-<pre class="code">float d = sdBox(uv - c, b);</pre>
+<pre class="math">d = sdBox(uv − c, b)</pre>
 <p>Same pattern as the circle: <code>uv - c</code> moves it, and <code>b</code> sets its size. Same colouring: blue inside, white edge, lines every 0.1.</p>`,
           controls: [
             { name: 'bx', label: 'b.x', min: 0.02, max: 0.45, step: 0.01, value: 0.3 },
             { name: 'by', label: 'b.y', min: 0.02, max: 0.45, step: 0.01, value: 0.15 },
           ],
           shader: (v) => S('col = sdfVis(sdBox(uv - 0.5, uB));', { uB: [v.bx, v.by] }),
-          code: (v) => `float d = sdBox(uv - vec2(0.5), vec2(${f(v.bx, 2)}, ${f(v.by, 2)}));\ncol = sdfVis(d);`,
+          code: (v) => snip(`${decl('sdBox')}\n\n${SDFVIS}`, `// box at the centre; b = (${f(v.bx, 2)}, ${f(v.by, 2)}) = half its width and height
+float d = sdBox(uv - vec2(0.5), vec2(${f(v.bx, 2)}, ${f(v.by, 2)}));
+// draw it as a distance map
+col = sdfVis(d);`),
         },
         {
           title: 'b is the HALF size',
@@ -827,15 +982,17 @@ float r2 = abs(r1) - 0.015; // outline OF the ring → 2 thin rings</pre>
             { name: 'by', label: 'b.y', min: 0.05, max: 0.45, step: 0.05, value: 0.1 },
           ],
           shader: (v) => S('col = show(uv, sdBox(uv - vec2(uCx, 0.5), uB));', { uCx: v.cx, uB: [v.bx, v.by] }),
-          code: (v) => `float d = sdBox(uv - vec2(${f(v.cx, 2)}, 0.5), vec2(${f(v.bx, 2)}, ${f(v.by, 2)}));\n// x from ${f(v.cx - v.bx, 2)} to ${f(v.cx + v.bx, 2)}  (width ${f(2 * v.bx, 2)})\n// y from ${f(0.5 - v.by, 2)} to ${f(0.5 + v.by, 2)}  (height ${f(2 * v.by, 2)})`,
+          code: (v) => snip(decl('sdBox'), `// box centred at (${f(v.cx, 2)}, 0.5), half size b = (${f(v.bx, 2)}, ${f(v.by, 2)}):
+// x from ${f(v.cx - v.bx, 2)} to ${f(v.cx + v.bx, 2)} (width ${f(2 * v.bx, 2)}), y from ${f(0.5 - v.by, 2)} to ${f(0.5 + v.by, 2)} (height ${f(2 * v.by, 2)})
+float d = sdBox(uv - vec2(${f(v.cx, 2)}, 0.5), vec2(${f(v.bx, 2)}, ${f(v.by, 2)}));
+// start with the dark background
+col = ${BG};
+${PAINT('vec3(1.0, 0.72, 0.3)', 'the box orange')}`),
           quiz: { q: 'A box with b = (0.25, 0.1) is how wide?', options: ['0.25', '0.5', '0.1'], answer: 1, explain: 'b.x is the half width: 2 × 0.25 = 0.5.' },
         },
         {
           title: 'How sdBox works (peek inside)',
-          body: `<pre class="code">float sdBox(vec2 p, vec2 b) {
-  vec2 d = abs(p) - b;
-  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-}</pre>
+          body: `<pre class="code">${decl('sdBox')}</pre>
 <ol><li><code>abs(p)</code>: a box is symmetric, so fold all four quarters onto the top-right one. (Mirroring — more in the Patterns topic.)</li>
 <li><code>abs(p) - b</code>: how far past each side we are, per axis.</li>
 <li><b>Outside</b>: <code>length(max(d, 0.0))</code> — past one side it's a straight distance, past a corner it's the diagonal distance to the corner. That's why contour lines are <b>round at the corners</b>.</li>
@@ -845,28 +1002,39 @@ float r2 = abs(r1) - 0.015; // outline OF the ring → 2 thin rings</pre>
             const p = [0.5 + 0.38 * Math.cos(v.q), 0.5 + 0.38 * Math.sin(v.q)];
             return S('col = sdfVis(sdBox(uv - 0.5, vec2(0.2, 0.12)));\ncol = mix(col, vec3(0.0), mark(uv, uP, 0.022));\ncol = mix(col, vec3(1.0), mark(uv, uP, 0.015));', { uP: p });
           },
-          code: (v) => {
+          mathLabel: '✏️ Worked numbers · not shader code',
+          math: (v) => {
             const px = r2(0.38 * Math.cos(v.q)), py = r2(0.38 * Math.sin(v.q));
             const dx = r2(Math.abs(px) - 0.2), dy = r2(Math.abs(py) - 0.12);
             const out = Math.hypot(Math.max(dx, 0), Math.max(dy, 0)), ins = Math.min(Math.max(dx, dy), 0);
             const kind = dx > 0 && dy > 0 ? 'past a CORNER → diagonal distance' : dx > 0 || dy > 0 ? 'past one SIDE → straight distance' : 'inside';
-            return `// p = (${f(px, 2)}, ${f(py, 2)}), b = (0.2, 0.12)\nd = abs(p) - b = (${f(dx, 2)}, ${f(dy, 2)})\n// ${kind}\nreturn ${f(out, 3)} + ${f(ins, 3)} = ${f(out + ins, 3)}`;
+            return `p = (${f(px, 2)}, ${f(py, 2)}),  b = (0.2, 0.12)
+d = abs(p) − b = (${f(dx, 2)}, ${f(dy, 2)})
+→ ${kind}
+result = outside part + inside part
+       = ${f(out, 3)} + ${f(ins, 3)} = ${f(out + ins, 3)}`;
           },
         },
         {
           title: 'Rounded box: inflate it',
           body: `<p>Remember: subtracting from d <b>grows</b> a shape in every direction — and growing rounds the corners (the distance from a corner is round).</p>
-<pre class="code">float d = sdBox(p, b - rad) - rad;</pre>
+<pre class="math">d = sdBox(p, b − rad) − rad</pre>
 <p>We shrink the box by <code>rad</code> first, then grow it back by <code>rad</code>: same size, round corners. This is Shader Graph's "Rounded Rectangle".</p>`,
           controls: [{ name: 'k', label: 'corner radius', min: 0, max: 0.15, step: 0.005, value: 0.06 }],
           shader: (v) => S('float d = sdBox(uv - 0.5, vec2(0.3, 0.2) - uK) - uK;\ncol = sdfVis(d);', { uK: v.k }),
-          code: (v) => `float rad = ${f(v.k, 3)};\nfloat d = sdBox(uv - 0.5, vec2(0.3, 0.2) - rad) - rad;`,
+          code: (v) => snip(`${decl('sdBox')}\n\n${SDFVIS}`, `// corner radius
+float rad = ${f(v.k, 3)};
+// shrink the box by rad, then grow its distance back by rad:
+// same size, round corners
+float d = sdBox(uv - 0.5, vec2(0.3, 0.2) - rad) - rad;
+// draw it as a distance map
+col = sdfVis(d);`),
         },
         {
           title: 'Line segments & capsules',
           body: `<p><code>sdSegment(p, a, b)</code> gives the distance to the <b>line segment</b> from point a to point b. It's 0 <i>on</i> the line, so there is no inside yet…</p>
 <p>…subtract a thickness and you get a <b>capsule</b> (a thick line with round ends):</p>
-<pre class="code">float d = sdSegment(uv, a, b) - 0.04;</pre>`,
+<pre class="math">d = sdSegment(uv, a, b) − 0.04</pre>`,
           controls: [
             { name: 'ax', label: 'a.x', min: 0, max: 1, step: 0.01, value: 0.2 },
             { name: 'ay', label: 'a.y', min: 0, max: 1, step: 0.01, value: 0.3 },
@@ -875,14 +1043,18 @@ float r2 = abs(r1) - 0.015; // outline OF the ring → 2 thin rings</pre>
             { name: 't', label: 'thickness', min: 0, max: 0.15, step: 0.005, value: 0.04 },
           ],
           shader: (v) => S('col = sdfVis(sdSegment(uv, uA, uB) - uT);', { uA: [v.ax, v.ay], uB: [v.bx, v.by], uT: v.t }),
-          code: (v) => `float d = sdSegment(uv, vec2(${f(v.ax, 2)}, ${f(v.ay, 2)}), vec2(${f(v.bx, 2)}, ${f(v.by, 2)})) - ${f(v.t, 3)};`,
+          code: (v) => snip(`${decl('sdSegment')}\n\n${SDFVIS}`, `// distance to the segment a = (${f(v.ax, 2)}, ${f(v.ay, 2)}) → b = (${f(v.bx, 2)}, ${f(v.by, 2)}),
+// minus the thickness: a capsule
+float d = sdSegment(uv, vec2(${f(v.ax, 2)}, ${f(v.ay, 2)}), vec2(${f(v.bx, 2)}, ${f(v.by, 2)})) - ${f(v.t, 3)};
+// draw it as a distance map
+col = sdfVis(d);`),
           after: '<div class="tip">Note: sdSegment takes <b>uv itself</b> (the endpoints are already in uv space), not <code>uv - c</code>.</div>',
         },
         {
           title: 'Infinite lines',
           body: `<p>The simplest SDF of all: distance to a horizontal line at height k is just <code>uv.y - k</code> (signed: above is positive). A vertical line: <code>uv.x - k</code>.</p>
 <p>Wrap it in abs and subtract thickness and you get a stripe — the same ring trick!</p>
-<pre class="code">float d = abs(uv.y - k) - t;</pre>`,
+<pre class="math">d = abs(uv.y − k) − t</pre>`,
           controls: [
             { name: 'k', label: 'k (line height)', min: 0, max: 1, step: 0.01, value: 0.4 },
             { name: 't', label: 't', min: 0.005, max: 0.2, step: 0.005, value: 0.03 },
@@ -891,7 +1063,11 @@ float r2 = abs(r1) - 0.015; // outline OF the ring → 2 thin rings</pre>
             { spec: (v) => S('col = sdfVis(uv.y - uK);', { uK: v.k }), label: 'uv.y − k' },
             { spec: (v) => S('col = sdfVis(abs(uv.y - uK) - uT);', { uK: v.k, uT: v.t }), label: 'abs(uv.y − k) − t' },
           ],
-          code: (v) => `float d = abs(uv.y - ${f(v.k, 2)}) - ${f(v.t, 3)};`,
+          code: (v) => snip(SDFVIS, `// signed distance to the horizontal line y = ${f(v.k, 2)}, made into
+// a stripe ${f(v.t, 3)} thick on each side (the ring trick)
+float d = abs(uv.y - ${f(v.k, 2)}) - ${f(v.t, 3)};
+// draw it as a distance map
+col = sdfVis(d);`),
           quiz: { q: 'Which is a vertical stripe at x = 0.3?', options: ['abs(uv.x - 0.3) - 0.02', 'abs(uv.y - 0.3) - 0.02', 'uv.x * 0.3 - 0.02'], answer: 0, explain: 'A vertical line is all points with the same x, so the distance only depends on uv.x.' },
         },
       ],
@@ -997,8 +1173,8 @@ float r2 = abs(r1) - 0.015; // outline OF the ring → 2 thin rings</pre>
         {
           title: 'Two shapes, two numbers',
           body: `<p>Every pixel can compute <b>several</b> distances: one per shape.</p>
-<pre class="code">float dA = sdCircle(uv - vec2(0.38, 0.5), 0.22);
-float dB = sdCircle(uv - vec2(bx, 0.5), 0.22);</pre>
+<pre class="math">dA = sdCircle(uv − (0.38, 0.5), 0.22)     ← distance to circle A
+dB = sdCircle(uv − (bx, 0.5), 0.22)       ← distance to circle B</pre>
 <p>Now the question: how do we combine two numbers into one distance that describes both shapes together?</p>`,
           controls: [{ name: 'bx', label: 'B position x', min: 0.3, max: 0.9, step: 0.01, value: 0.62 }],
           shaders: [
@@ -1009,32 +1185,53 @@ float dB = sdCircle(uv - vec2(bx, 0.5), 0.22);</pre>
         {
           title: 'Union: min(dA, dB)',
           body: `<p>"Inside A <b>or</b> inside B". Take the <b>smaller</b> distance:</p>
-<pre class="code">float d = min(dA, dB);</pre>
+<pre class="math">d = min(dA, dB)</pre>
 <p><b>Why it works:</b> if the pixel is inside either shape, at least one value is negative → the min is negative → inside. Outside both, min picks the distance to the <i>closest</i> shape — exactly what a distance should be.</p>`,
           controls: [{ name: 'bx', label: 'B position x', min: 0.3, max: 0.9, step: 0.01, value: 0.62 }],
           shader: (v) => S('float dA = sdCircle(uv - vec2(0.38, 0.5), 0.22);\nfloat dB = sdCircle(uv - vec2(uBx, 0.5), 0.22);\ncol = sdfVis(min(dA, dB));', { uBx: v.bx }),
-          code: (v) => `float dA = sdCircle(uv - vec2(0.38, 0.5), 0.22);\nfloat dB = sdCircle(uv - vec2(${f(v.bx, 2)}, 0.5), 0.22);\nfloat d = min(dA, dB); // union`,
+          code: (v) => snip(`${decl('sdCircle')}\n\n${SDFVIS}`, `// distance to circle A (left, radius 0.22)
+float dA = sdCircle(uv - vec2(0.38, 0.5), 0.22);
+// distance to circle B (at x = ${f(v.bx, 2)}, radius 0.22)
+float dB = sdCircle(uv - vec2(${f(v.bx, 2)}, 0.5), 0.22);
+// union: the smaller distance → inside A OR B
+float d = min(dA, dB);
+// draw it as a distance map
+col = sdfVis(d);`),
           after: '<div class="analogy">🧲 Two magnets: a pixel feels whichever is <b>closest</b>.</div>',
         },
         {
           title: 'Intersection: max(dA, dB)',
           body: `<p>"Inside A <b>and</b> inside B". Take the <b>bigger</b> distance:</p>
-<pre class="code">float d = max(dA, dB);</pre>
+<pre class="math">d = max(dA, dB)</pre>
 <p><b>Why:</b> max is negative only if <b>both</b> are negative — inside both. If even one says "outside" (positive), max is positive. Only the overlap survives: a lens shape.</p>`,
           controls: [{ name: 'bx', label: 'B position x', min: 0.3, max: 0.9, step: 0.01, value: 0.62 }],
           shader: (v) => S('float dA = sdCircle(uv - vec2(0.38, 0.5), 0.22);\nfloat dB = sdCircle(uv - vec2(uBx, 0.5), 0.22);\ncol = sdfVis(max(dA, dB));', { uBx: v.bx }),
-          code: (v) => `float d = max(dA, dB); // intersection (B at x = ${f(v.bx, 2)})`,
+          code: (v) => snip(`${decl('sdCircle')}\n\n${SDFVIS}`, `// distance to circle A (left, radius 0.22)
+float dA = sdCircle(uv - vec2(0.38, 0.5), 0.22);
+// distance to circle B (at x = ${f(v.bx, 2)}, radius 0.22)
+float dB = sdCircle(uv - vec2(${f(v.bx, 2)}, 0.5), 0.22);
+// intersection: the bigger distance → inside A AND B
+float d = max(dA, dB);
+// draw it as a distance map
+col = sdfVis(d);`),
           quiz: { q: 'If the circles don\'t overlap at all, max(dA, dB) shows…', options: ['Nothing — no pixel is inside both', 'Both circles', 'Only the bigger circle'], answer: 0, explain: 'No pixel has both values negative, so nothing is inside.' },
         },
         {
           title: 'Subtraction: max(dA, −dB)',
           body: `<p>"Inside A <b>but not</b> inside B" — take a bite out of A.</p>
-<pre class="code">float d = max(dA, -dB);</pre>
+<pre class="math">d = max(dA, −dB)</pre>
 <p><b>Why:</b> <code>-dB</code> flips B inside-out: now "inside" means <i>outside</i> B. Then intersect (max) with A → "in A and not in B".</p>
 <div class="analogy">🍪 A is the cookie, B is the mouth. max(cookie, −mouth) = the cookie with a bite missing.</div>`,
           controls: [{ name: 'bx', label: 'B position x', min: 0.3, max: 0.9, step: 0.01, value: 0.62 }],
           shader: (v) => S('float dA = sdCircle(uv - vec2(0.38, 0.5), 0.22);\nfloat dB = sdCircle(uv - vec2(uBx, 0.5), 0.22);\ncol = sdfVis(max(dA, -dB));', { uBx: v.bx }),
-          code: (v) => `float d = max(dA, -dB); // A minus B (B at x = ${f(v.bx, 2)})`,
+          code: (v) => snip(`${decl('sdCircle')}\n\n${SDFVIS}`, `// distance to circle A (left, radius 0.22)
+float dA = sdCircle(uv - vec2(0.38, 0.5), 0.22);
+// distance to circle B (at x = ${f(v.bx, 2)}, radius 0.22)
+float dB = sdCircle(uv - vec2(${f(v.bx, 2)}, 0.5), 0.22);
+// subtraction: −dB flips B inside-out, max keeps "in A and not in B"
+float d = max(dA, -dB);
+// draw it as a distance map
+col = sdfVis(d);`),
           quiz: { q: 'max(−dA, dB) gives…', options: ['B with a bite taken out by A', 'A with a bite taken out by B', 'The union'], answer: 0, explain: 'The flipped one is the "mouth". Order matters for subtraction!' },
         },
         {
@@ -1159,10 +1356,7 @@ float dB = sdCircle(uv - vec2(bx, 0.5), 0.22);</pre>
         {
           title: 'smin: smooth minimum',
           body: `<p>A <b>smooth minimum</b> blends the two values when they're close to each other:</p>
-<pre class="code">float smin(float a, float b, float k) {
-  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-  return mix(b, a, h) - k * h * (1.0 - h);
-}</pre>
+<pre class="code">${SMIN}</pre>
 <p>Don't memorise it. The idea: when a and b are within <code>k</code> of each other, mix them and dip a bit lower — that fills the crease with a smooth "neck".</p>
 <div class="analogy">💧 Two drops of water touching: they pull together into one blob. That's the "metaball" look.</div>`,
           controls: [
@@ -1170,7 +1364,14 @@ float dB = sdCircle(uv - vec2(bx, 0.5), 0.22);</pre>
             { name: 's', label: 'separation', min: 0.2, max: 0.7, step: 0.01, value: 0.45 },
           ],
           shader: (v) => S('float dA = sdCircle(uv - vec2(0.5 - uS * 0.5, 0.5), 0.17);\nfloat dB = sdCircle(uv - vec2(0.5 + uS * 0.5, 0.5), 0.17);\ncol = sdfVis(smin(dA, dB, uK));', { uK: v.k, uS: v.s }),
-          code: (v) => `float d = smin(dA, dB, ${f(v.k, 3)});${v.k < 0.005 ? ' // k ≈ 0: same as min()' : ''}`,
+          code: (v) => snip(`${decl('sdCircle')}\n\n${SMIN_PROTO}\n\n${SDFVIS}`, `// distance to circle A, left of the centre (radius 0.17)
+float dA = sdCircle(uv - vec2(${f(0.5 - v.s / 2, 3)}, 0.5), 0.17);
+// distance to circle B, right of the centre (radius 0.17)
+float dB = sdCircle(uv - vec2(${f(0.5 + v.s / 2, 3)}, 0.5), 0.17);
+// smooth union: blends the two within ${f(v.k, 3)} of each other${v.k < 0.005 ? ' (k ≈ 0: same as min)' : ''}
+float d = smin(dA, dB, ${f(v.k, 3)});
+// draw it as a distance map
+col = sdfVis(d);`),
         },
         {
           title: 'What k does',
@@ -1184,18 +1385,25 @@ float dB = sdCircle(uv - vec2(bx, 0.5), 0.22);</pre>
             ],
             opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 0.6 },
           },
-          code: (v) => `smin(x, 1.0 - x, ${f(v.k, 3)})`,
+          mathLabel: '✏️ The solid curve · not shader code',
+          math: (v) => `y = smin(x, 1 − x, ${f(v.k, 3)})`,
           after: '<div class="tip">Same idea exists as smooth max (smooth intersection/subtraction): <code>-smin(-a, -b, k)</code>. Houdini/Blender call these "smooth" or "fillet" booleans.</div>',
         },
         {
           title: 'Glow: brightness from distance',
           body: `<p>Light from a neon tube gets dimmer the further you are. We already know the distance, so:</p>
-<pre class="code">float glow = 0.02 / d;   // d > 0 outside</pre>
+<pre class="math">glow = 0.02 / d      (d > 0 outside the shape)</pre>
 <ul><li>Close to the edge, d is tiny → glow is big (clamped to white).</li><li>Far away, d is big → glow is small.</li></ul>
 <p>Slider = strength (the number on top).</p>`,
           controls: [{ name: 'k', label: 'strength', min: 0.002, max: 0.06, step: 0.001, value: 0.02 }],
           shader: (v) => S('float d = sdCircle(uv - 0.5, 0.15);\nfloat glow = uK / max(d, 0.001);\ncol = vec3(0.3, 0.8, 1.0) * glow;', { uK: v.k }),
-          code: (v) => `float d = sdCircle(uv - 0.5, 0.15);\nfloat glow = ${f(v.k, 3)} / max(d, 0.001); // max() avoids dividing by 0 (or negatives)\ncol = vec3(0.3, 0.8, 1.0) * glow;`,
+          code: (v) => snip(decl('sdCircle'), `// signed distance to a circle of radius 0.15 at the centre
+float d = sdCircle(uv - 0.5, 0.15);
+// strength ÷ distance: big near the edge, small far away;
+// max() stops a divide by 0 (and negative values inside)
+float glow = ${f(v.k, 3)} / max(d, 0.001);
+// light-blue light, as bright as the glow (above 1 shows as white)
+col = vec3(0.3, 0.8, 1.0) * glow;`),
           quiz: { q: 'With glow = 0.02 / d, what is the glow at d = 0.1?', options: ['0.2', '0.02', '2.0'], answer: 0, explain: '0.02 / 0.1 = 0.2. Halve the distance → double the glow.' },
         },
         {
@@ -1212,7 +1420,13 @@ float dB = sdCircle(uv - vec2(bx, 0.5), 0.22);</pre>
             opts: { xmin: 0, xmax: 0.5, ymin: -0.05, ymax: 1.1 },
           },
           shader: (v) => S('float d = sdCircle(uv - 0.5, 0.15);\nfloat glow = exp(-uK * max(d, 0.0));\ncol = vec3(1.0, 0.45, 0.8) * glow;', { uK: v.k }),
-          code: (v) => `float glow = exp(-${f(v.k, 0)} * max(d, 0.0));`,
+          code: (v) => snip(decl('sdCircle'), `// signed distance to a circle of radius 0.15 at the centre
+float d = sdCircle(uv - 0.5, 0.15);
+// 1 on the edge (and inside, where max() makes d 0), fading
+// towards 0 outside; a bigger number = a faster fade
+float glow = exp(-${f(v.k, 0)} * max(d, 0.0));
+// pink light, as bright as the glow
+col = vec3(1.0, 0.45, 0.8) * glow;`),
         },
         {
           title: 'Neon sign',
@@ -1222,7 +1436,20 @@ float dB = sdCircle(uv - vec2(bx, 0.5), 0.22);</pre>
             { name: 'g', label: 'glow falloff', min: 4, max: 40, step: 1, value: 14 },
           ],
           shader: (v) => S('float dA = sdCircle(uv - vec2(0.36, 0.5 + 0.08 * sin(uTime)), 0.14);\nfloat dB = sdCircle(uv - vec2(0.64, 0.5 - 0.08 * sin(uTime)), 0.14);\nfloat d = smin(dA, dB, uK);\nfloat ring = abs(d) - 0.008;\nfloat glow = exp(-uG * max(ring, 0.0));\ncol = vec3(0.02, 0.02, 0.05) + vec3(1.0, 0.3, 0.75) * glow;\ncol = mix(col, vec3(1.0), 1.0 - smoothstep(-0.003, 0.003, ring));', { uK: v.k, uG: v.g }),
-          code: (v) => `float d = smin(dA, dB, ${f(v.k, 3)});\nfloat ring = abs(d) - 0.008;\nfloat glow = exp(-${f(v.g, 0)} * max(ring, 0.0));\ncol = darkBlue + pink * glow;\ncol = mix(col, white, ringMask);`,
+          code: (v) => snip(`${uniform('float', 'uTime', 'seconds since the start (from the app), to animate')}\n\n${decl('sdCircle')}\n\n${SMIN}`, `// circle A, bobbing up and down over time
+float dA = sdCircle(uv - vec2(0.36, 0.5 + 0.08 * sin(uTime)), 0.14);
+// circle B, bobbing the opposite way
+float dB = sdCircle(uv - vec2(0.64, 0.5 - 0.08 * sin(uTime)), 0.14);
+// melt them together (k = ${f(v.k, 3)})
+float d = smin(dA, dB, ${f(v.k, 3)});
+// a thin ring along the blob's edge (0.008 each side)
+float ring = abs(d) - 0.008;
+// glow: 1 on the ring, fading outwards (falloff ${f(v.g, 0)})
+float glow = exp(-${f(v.g, 0)} * max(ring, 0.0));
+// dark blue background plus pink glow light
+col = vec3(0.02, 0.02, 0.05) + vec3(1.0, 0.3, 0.75) * glow;
+// white-hot tube on top, where the ring is (soft edge)
+col = mix(col, vec3(1.0), 1.0 - smoothstep(-0.003, 0.003, ring));`),
         },
       ],
       games: [

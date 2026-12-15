@@ -1,5 +1,5 @@
 // Topic — Transparency & blending.
-import { tf, q, distinct, f, n, h, canvas2d, css } from './_kit.js';
+import { tf, q, distinct, f, n, h, canvas2d, css, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
 
 // ====================================================================== helpers
 const sw = (c, size = 14) => `<span style="display:inline-block;width:${size}px;height:${size}px;border-radius:3px;vertical-align:-2px;border:1px solid #444;background:${css(c)}"></span>`;
@@ -23,6 +23,30 @@ const bayer2 = (x, y) => { x = Math.floor(x); y = Math.floor(y); const v = x / 2
 const bayer4 = (x, y) => bayer2(0.5 * x, 0.5 * y) * 0.25 + bayer2(x, y);
 const BAYER_GLSL = `float bayer2(vec2 a){ a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 float bayer4(vec2 a){ return bayer2(0.5 * a) * 0.25 + bayer2(a); }`;
+
+// Display-only (commented) version of BAYER_GLSL for snippets. Don't feed it to a shader spec.
+const BAYER_DECL = `// 2×2 Bayer pattern: gives the 4 pixels of a 2×2 block
+// 4 different thresholds (0, 0.25, 0.5, 0.75)
+float bayer2(vec2 a) {
+  // whole pixel coordinates (no fractions)
+  a = floor(a);
+  // a little formula that spreads the 4 thresholds evenly
+  return fract(a.x / 2.0 + a.y * a.y * 0.75);
+}
+// 4×4 Bayer pattern: 16 thresholds k/16 (k = 0..15),
+// built from a coarse 2×2 pattern plus a fine 2×2 pattern
+float bayer4(vec2 a) {
+  // coarse pattern (2-pixel blocks) as small steps + fine pattern
+  return bayer2(0.5 * a) * 0.25 + bayer2(a);
+}`;
+
+// Snippet context for transparent shaders: MAIN_START / MAIN_END plus the alpha output.
+const ALPHA_START = `${MAIN_START}
+// how opaque this pixel is: 1 = solid, 0 = invisible
+float alpha = 1.0;`;
+const ALPHA_END = `// send colour + opacity; the GPU's blend state then
+// mixes it with what's already on screen behind it
+gl_FragColor = vec4(col, alpha);`;
 
 // A soft disc "sprite" used by many demos
 const DISC = 'float d = length(uv - 0.5);\nfloat m = smoothstep(0.42, 0.42 - uSoft, d);';
@@ -72,7 +96,16 @@ export default {
 <p>Alpha means <b>opacity</b>: 1 = solid, 0 = invisible, 0.5 = half see-through. The grey checkerboard is what's "behind".</p>`,
           controls: [{ name: 'a', label: 'alpha', min: 0, max: 1, step: 0.01, value: 0.6 }],
           shader: (v) => ({ frag: 'float inside = step(length(uv - 0.5), 0.35);\ncol = vec3(1.0, 0.35, 0.2);\nalpha = uA * inside;', uniforms: { uA: v.a }, blend: 'alpha' }),
-          code: (v) => `col = vec3(1.0, 0.35, 0.2);\nalpha = ${f(v.a, 2)} * inside; // outside the disc: 0 → invisible\n// gl_FragColor = vec4(col, alpha);`,
+          code: (v) => `${FRAG_TOP}
+
+${ALPHA_START}
+// 1 inside a disc of radius 0.35 around the centre, 0 outside
+float inside = step(length(uv - 0.5), 0.35);
+// orange
+col = vec3(1.0, 0.35, 0.2);
+// the slider's opacity inside the disc; outside: 0 → invisible
+alpha = ${f(v.a, 2)} * inside;
+${ALPHA_END}`,
         },
         {
           title: 'Alpha does nothing on its own',
@@ -90,7 +123,17 @@ export default {
 <p>Make the edge softer: alpha now comes from a <code>smoothstep</code> of the distance.</p>`,
           controls: [{ name: 's', label: 'edge softness', min: 0.005, max: 0.4, step: 0.005, value: 0.2 }],
           shader: (v) => ({ frag: DISC + '\ncol = vec3(0.95);\nalpha = m;', uniforms: { uSoft: v.s }, blend: 'alpha' }),
-          code: (v) => `float d = length(uv - 0.5);\nalpha = smoothstep(0.42, ${f(0.42 - v.s, 3)}, d); // 1 inside → 0 at the edge`,
+          code: (v) => `${FRAG_TOP}
+
+${ALPHA_START}
+// distance from this pixel to the centre of the square
+float d = length(uv - 0.5);
+// near-white
+col = vec3(0.95);
+// opacity: 1 inside, fading to 0 between distance
+// ${f(0.42 - v.s, 3)} and 0.42 (the edge)
+alpha = smoothstep(0.42, ${f(0.42 - v.s, 3)}, d);
+${ALPHA_END}`,
           after: '<div class="note">Particles, hair cards, anti-aliased UI and decals all rely on smooth alpha edges.</div>',
           quiz: { q: 'A fragment outputs vec4(1.0, 0.0, 0.0, 0.0) with alpha blending on. What do you see?', options: ['Nothing — alpha 0 is fully transparent', 'Bright red', 'Black'], answer: 0, explain: 'With alpha = 0, the colour gets weight 0 and the background stays unchanged.' },
         },
@@ -160,14 +203,14 @@ export default {
 <ul><li><b>src</b> (source): the new colour your fragment shader outputs, with its alpha <b>a</b>.</li>
 <li><b>dst</b> (destination): the colour already in the framebuffer behind it.</li></ul>
 <p>Standard alpha blending computes:</p>
-<pre class="code">result = src * a + dst * (1.0 - a);</pre>
+<pre class="math">result = src × a + dst × (1 − a)</pre>
 <div class="note">Look familiar? It's exactly <code>mix(dst, src, a)</code>. Alpha is the mix factor.</div>`,
           controls: [{ name: 'a', label: 'alpha (a)', min: 0, max: 1, step: 0.05, value: 0.5 }],
           visual: (el, v) => {
             const src = [1, 0.8, 0.2], dst = [0.2, 0.3, 0.9];
             const r = over(dst, src, v.a);
             swatchRow(el, [['dst (behind)', dst], ['over'], [`src, a = ${n(v.a)}`, src], ['→'], ['result', r, true]]);
-            el.append(h('pre.code.wrap', { html: ['r', 'g', 'b'].map((ch, i) => `${ch}: ${n(src[i])}×${n(v.a)} + ${n(dst[i])}×${n(1 - v.a)} = <b>${n(r[i], 3)}</b>`).join('\n') }));
+            el.append(h('pre.math', { 'data-label': '✏️ Worked numbers · not shader code', html: ['r', 'g', 'b'].map((ch, i) => `${ch}: ${n(src[i])}×${n(v.a)} + ${n(dst[i])}×${n(1 - v.a)} = <b>${n(r[i], 3)}</b>`).join('\n') }));
           },
         },
         {
@@ -181,7 +224,7 @@ export default {
             const bg = [1, 1, 1], L1 = [1, 0.1, 0.1], L2 = [0.1, 0.2, 1];
             const s1 = over(bg, L1, v.a1), s2 = over(s1, L2, v.a2);
             swatchRow(el, [['start', bg], ['→'], ['after red', s1], ['→'], ['after blue', s2, true]]);
-            el.append(h('pre.code.wrap', { html: `dst = (1, 1, 1)                       // white\ndst = mix(dst, red,  ${n(v.a1)}) = ${fmt3(s1)}\ndst = mix(dst, blue, ${n(v.a2)}) = ${fmt3(s2)}` }));
+            el.append(h('pre.math', { 'data-label': '✏️ Worked numbers · not shader code', html: `dst = (1, 1, 1)   (white)\ndst = mix(dst, red,  ${n(v.a1)}) = ${fmt3(s1)}\ndst = mix(dst, blue, ${n(v.a2)}) = ${fmt3(s2)}` }));
           },
           after: '<div class="note">The last layer drawn gets the "final say": its alpha decides how much of everything before it survives.</div>',
         },
@@ -192,7 +235,7 @@ export default {
             const bg = [1, 1, 1], R = [1, 0.1, 0.1], B = [0.1, 0.2, 1];
             const rb = over(over(bg, R, 0.5), B, 0.5), br = over(over(bg, B, 0.5), R, 0.5);
             swatchRow(el, [['red, then blue', rb, true], ['blue, then red', br, true]]);
-            el.append(h('pre.code.wrap', { html: `red then blue: ${fmt3(rb)}  → bluish\nblue then red: ${fmt3(br)}  → reddish` }));
+            el.append(h('pre.math', { 'data-label': '✏️ Worked numbers · not shader code', html: `red then blue: ${fmt3(rb)}  → bluish\nblue then red: ${fmt3(br)}  → reddish` }));
           },
           after: '<p>That\'s why transparent objects must be drawn in the right order — the subject of a later concept.</p><div class="tip">On the GPU this is a fixed-function <b>blend state</b>: <code>glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)</code>, Unity <code>Blend SrcAlpha OneMinusSrcAlpha</code>. You choose the two factors; you don\'t write the code.</div>',
           quiz: { q: 'src = 1.0, dst = 0.0, alpha = 0.25. Result?', options: ['0.25', '0.75', '1.0'], answer: 0, explain: '1.0 × 0.25 + 0.0 × 0.75 = 0.25.' },
@@ -264,7 +307,17 @@ export default {
 <p>Perfect for things that <b>emit light</b>: fire, sparks, glows, lasers, magic.</p>`,
           controls: [{ name: 'k', label: 'intensity', min: 0, max: 2, step: 0.05, value: 1 }],
           shader: (v) => ({ frag: 'vec2 p = uv - vec2(0.5, 0.3);\nfloat flame = fbm(vec2(p.x * 4.0, p.y * 3.0 - uTime * 2.0));\nfloat shape = smoothstep(0.35, 0.0, length(p * vec2(1.6, 0.7))) * flame * 1.8;\ncol = uK * vec3(1.0, 0.45, 0.1) * shape + uK * vec3(1.0, 0.9, 0.5) * pow(shape, 3.0);\nalpha = 1.0;', uniforms: { uK: v.k }, blend: 'add' }),
-          code: (v) => `// Blend One One (additive)\ncol = ${f(v.k, 2)} * flameColour * shape; // black = no change`,
+          code: (v) => `${FRAG_TOP}
+${uniform('sampler2D', 'uFlameTex', "the flame sprite's texture: greyscale shape, black = empty")}
+${uniform('vec3', 'uFlameColour', "the flame's colour (a material setting)")}
+
+${MAIN_START}
+// how much flame covers this pixel: 0 = none, 1 = full
+float shape = texture2D(uFlameTex, uv).r;
+// the material's blend state is additive (Unity: Blend One One),
+// so the GPU does screen + col: where shape is 0, black adds nothing
+col = ${f(v.k, 2)} * uFlameColour * shape;
+${MAIN_END}`,
           after: '<div class="note">Overlapping additive particles get brighter where they stack, like real light. And because <code>a + b = b + a</code>, additive blending <b>doesn\'t care about draw order</b>.</div>',
         },
         {
@@ -274,7 +327,17 @@ export default {
 <p>Use it for blob shadows, dirt, stains, tinted glass.</p>`,
           controls: [{ name: 'k', label: 'shadow darkness', min: 0, max: 1, step: 0.05, value: 0.7 }],
           shader: (v) => ({ frag: 'float d = length((uv - 0.5) * vec2(1.0, 1.8));\nfloat sh = smoothstep(0.4, 0.05, d) * uK;\ncol = vec3(1.0 - sh); // white = no change', uniforms: { uK: v.k }, blend: 'multiply' }),
-          code: (v) => `// Blend DstColor Zero (multiply)\ncol = vec3(1.0 - shadow * ${f(v.k, 2)}); // white outside → invisible`,
+          code: (v) => `${FRAG_TOP}
+
+${MAIN_START}
+// distance from the centre, squashed vertically → an oval
+float d = length((uv - 0.5) * vec2(1.0, 1.8));
+// shadow amount: 1 in the middle, fading to 0 outside the oval
+float shadow = smoothstep(0.4, 0.05, d);
+// the blend state is multiply (Unity: Blend DstColor Zero), so the
+// GPU does screen × col: white (1.0) outside changes nothing
+col = vec3(1.0 - shadow * ${f(v.k, 2)});
+${MAIN_END}`,
         },
         {
           title: 'Same sprite, three modes',
@@ -295,7 +358,18 @@ export default {
 <p>Slide from "normal over" to "fully additive" without changing blend mode:</p>`,
           controls: [{ name: 'k', label: 'additive-ness', min: 0, max: 1, step: 0.01, value: 0.5 }],
           shader: (v) => ({ frag: 'float m = smoothstep(0.42, 0.1, length(uv - 0.5));\ncol = vec3(0.3, 0.7, 1.0) * m;   // colour × alpha\nalpha = m * (1.0 - uK);          // less alpha = more additive', uniforms: { uK: v.k }, blend: 'premult' }),
-          code: (v) => `col   = colour * m;           // premultiplied\nalpha = m * ${f(1 - v.k, 2)};          // ${v.k > 0.95 ? 'alpha 0 → pure additive' : v.k < 0.05 ? 'normal "over"' : 'part over, part additive'}`,
+          code: (v) => `${FRAG_TOP}
+${uniform('vec3', 'uColour', "the sprite's colour (a material setting)")}
+
+${ALPHA_START}
+// soft disc: 1 in the middle, fading to 0 at the edge
+float m = smoothstep(0.42, 0.1, length(uv - 0.5));
+// premultiplied: the colour is stored already × coverage
+col = uColour * m;
+// blend state Blend One OneMinusSrcAlpha: screen × (1 − alpha) + col.
+// ${v.k > 0.95 ? 'alpha 0 → the screen is kept fully: pure additive' : v.k < 0.05 ? 'alpha = coverage → normal "over"' : 'lower alpha → part over, part additive'}
+alpha = m * ${f(1 - v.k, 2)};
+${ALPHA_END}`,
           quiz: { q: 'A shadow decal should darken the floor and leave its white areas invisible. Which mode?', options: ['Multiply', 'Additive', 'Alpha blend with white'], answer: 0, explain: 'Multiply by white = no change; by grey = darker.' },
         },
       ],
@@ -384,7 +458,8 @@ export default {
             { name: 'z', label: 'glass writes depth (0/1)', min: 0, max: 1, step: 1, value: 0 },
           ],
           shader: (v) => ({ frag: SORT_FRAG, uniforms: { uSort: v.s, uZW: v.z } }),
-          code: (v) => {
+          mathLabel: 'Frame steps · not shader code',
+          math: (v) => {
             const msg = v.s ? (v.z ? '✅ looks right here (sorted). But depth writes still break self-overlapping or intersecting glass.' : '✅ correct: far B first, then A blends over it') : (v.z ? '❌ A drawn first wrote its depth → B (behind) is rejected in the overlap: it vanishes!' : '❌ B blended last → blue looks like it\'s IN FRONT of red');
             return `draw order: opaque box, then ${v.s ? 'B (far), A (near)' : 'A (near), B (far)'}\nZWrite ${v.z ? 'On' : 'Off'}\n${msg}`;
           },
@@ -470,7 +545,19 @@ export default {
         {
           title: 'All or nothing',
           body: `<p>Instead of blending, a shader can simply <b>throw a pixel away</b>:</p>
-<pre class="code">if (alpha < 0.5) discard;</pre>
+<pre class="code">// ── at the top of the fragment shader ──
+// the leaf texture: rgb = colour, a = opacity
+uniform sampler2D uTex;
+// this pixel's texture coordinate (from the vertex shader)
+varying vec2 vUv;
+
+// ── inside main() ──
+// read the texture; .a is the opacity the artist painted
+vec4 tex = texture2D(uTex, vUv);
+// less than half opaque → throw the pixel away (draw nothing)
+if (tex.a &lt; 0.5) discard;
+// otherwise draw it fully solid
+gl_FragColor = vec4(tex.rgb, 1.0);</pre>
 <p>Every pixel is either <b>fully drawn</b> or <b>not drawn at all</b>. No mixing, so no need for what's behind, so <b>no sorting</b> — and the kept pixels write depth like any opaque surface.</p>
 <p>Drag the cutoff on this leaf. Then switch between cutout and blending.</p>`,
           controls: [
@@ -487,7 +574,18 @@ col = mix(vec3(0.2, 0.45, 0.12), vec3(0.45, 0.75, 0.2), uv.y) * (0.8 + 0.4 * ste
 if (uB < 0.5) { if (a < uT) discard; alpha = 1.0; } else { alpha = a; }`,
             uniforms: { uT: v.t, uB: v.b }, blend: 'alpha',
           }),
-          code: (v) => v.b ? 'alpha = a;           // soft edges, but needs sorting' : `if (a < ${f(v.t, 2)}) discard;  // hard edge, no sorting`,
+          code: (v) => `${FRAG_TOP}
+${uniform('sampler2D', 'uLeafTex', 'the leaf texture: rgb = colour, a = opacity')}
+
+${ALPHA_START}
+// read the leaf texture at this pixel
+vec4 leaf = texture2D(uLeafTex, uv);
+// the leaf's colour
+col = leaf.rgb;
+${v.b ? `// keep the soft opacity: smooth edges, but needs sorting
+alpha = leaf.a;` : `// below the cutoff → throw the pixel away: hard edge, no sorting
+if (leaf.a < ${f(v.t, 2)}) discard;`}
+${ALPHA_END}`,
         },
         {
           title: 'Hard edges',
@@ -505,7 +603,22 @@ if (uB < 0.5) { if (a < uT) discard; alpha = 1.0; } else { alpha = a; }`,
             { name: 'e', label: 'edge width', min: 0, max: 0.15, step: 0.005, value: 0.05 },
           ],
           shader: (v) => ({ mesh: 'sphere', frag: 'float nz = fbm(uv * vec2(8.0, 4.0));\nif (nz < uT) discard;\nfloat edge = 1.0 - smoothstep(0.0, uE, nz - uT);\nvec3 L = normalize(vec3(0.6, 1.0, 0.45));\ncol = vec3(0.4, 0.6, 0.9) * (0.25 + 0.75 * max(dot(N, L), 0.0));\ncol = mix(col, vec3(1.0, 0.5, 0.1) * 2.0, edge * step(0.001, uE));', uniforms: { uT: v.t, uE: v.e }, camera: { spin: 0.3 } }),
-          code: (v) => `float nz = fbm(uv * vec2(8.0, 4.0));\nif (nz < ${f(v.t, 2)}) discard;                       // gone\nfloat edge = 1.0 - smoothstep(0.0, ${f(v.e, 3)}, nz - ${f(v.t, 2)}); // glow band\ncol = mix(col, fireColour, edge);`,
+          code: (v) => `${FRAG_TOP}
+
+${decl('fbm')}
+
+${MAIN_START}
+// cloudy noise, 0..1: decides which pixels burn first
+float nz = fbm(uv * vec2(8.0, 4.0));
+// noise below the dissolve amount → this pixel is gone
+if (nz < ${f(v.t, 2)}) discard;
+// 1 right at the burning edge, fading to 0 within ${f(v.e, 3)} above it
+float edge = 1.0 - smoothstep(0.0, ${f(v.e, 3)}, nz - ${f(v.t, 2)});
+// the surface colour (the demo also adds lighting)
+col = vec3(0.4, 0.6, 0.9);
+// blend toward a bright orange glow on the edge band
+col = mix(col, vec3(1.0, 0.5, 0.1) * 2.0, edge);
+${MAIN_END}`,
           after: '<div class="note">Notice you can see the inside of the sphere through the holes: discarded pixels let the back faces show — and they\'re depth-sorted correctly for free.</div>',
         },
         {
@@ -611,7 +724,19 @@ if (uB < 0.5) { if (a < uT) discard; alpha = 1.0; } else { alpha = a; }`,
             { name: 'p', label: 'pattern pixel size', min: 1, max: 8, step: 1, value: 3 },
           ],
           shader: (v) => ({ mesh: 'sphere', defs: BAYER_GLSL, frag: 'if (uA <= bayer4(gl_FragCoord.xy / uPx)) discard;\nvec3 L = normalize(vec3(0.6, 1.0, 0.45));\ncol = vec3(1.0, 0.6, 0.3) * (0.25 + 0.75 * max(dot(N, L), 0.0));', uniforms: { uA: v.a, uPx: v.p }, bg: [0.2, 0.3, 0.45] }),
-          code: (v) => `if (${f(v.a, 2)} <= bayer4(gl_FragCoord.xy / ${f(v.p, 1)})) discard;\n// ≈ ${Math.round(Math.min(16, Math.ceil(v.a * 16 - 1e-9)) / 16 * 100)}% of pixels drawn`,
+          code: (v) => `${FRAG_TOP}
+
+${BAYER_DECL}
+
+${MAIN_START}
+// gl_FragCoord.xy = this pixel's position on screen, in pixels;
+// ÷ ${f(v.p, 1)} makes each pattern cell ${v.p} pixel(s) wide.
+// skip the pixel unless the opacity beats its threshold
+// (at this opacity ≈ ${Math.round(Math.min(16, Math.ceil(v.a * 16 - 1e-9)) / 16 * 100)}% of pixels are drawn)
+if (${f(v.a, 2)} <= bayer4(gl_FragCoord.xy / ${f(v.p, 1)})) discard;
+// orange (the demo also adds lighting)
+col = vec3(1.0, 0.6, 0.3);
+${MAIN_END}`,
         },
         {
           title: 'The Bayer matrix',
@@ -631,7 +756,17 @@ if (uB < 0.5) { if (a < uT) discard; alpha = 1.0; } else { alpha = a; }`,
             ctx.textAlign = 'start';
             el.append(c.el, h('p.center', { html: `alpha = ${v.a}/16 = ${n(v.a / 16, 3)} → <b>${v.a}</b> of 16 pixels drawn` }));
           },
-          code: `float bayer2(vec2 a){ a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }\nfloat bayer4(vec2 a){ return bayer2(0.5 * a) * 0.25 + bayer2(a); }\n\nif (alpha <= bayer4(gl_FragCoord.xy)) discard;`,
+          code: `// ── at the top of the fragment shader ──
+${uniform('float', 'uAlpha', 'the opacity, 0..1 (a material setting)')}
+
+${BAYER_DECL}
+
+// ── inside main() ──
+// gl_FragCoord.xy = this pixel's position on screen, in pixels;
+// skip the pixel unless the opacity beats its threshold k/16
+if (uAlpha <= bayer4(gl_FragCoord.xy)) discard;
+// surviving pixels are drawn fully solid (orange)
+gl_FragColor = vec4(1.0, 0.6, 0.3, 1.0);`,
         },
         {
           title: 'Where it\'s used',
@@ -651,7 +786,15 @@ if (uB < 0.5) { if (a < uT) discard; alpha = 1.0; } else { alpha = a; }`,
             { name: 'd', label: 'dither (0/1)', min: 0, max: 1, step: 1, value: 0 },
           ],
           shader: (v) => ({ defs: BAYER_GLSL, frag: 'float g = uv.x * 0.8 + 0.1;\nfloat off = mix(0.5, bayer4(gl_FragCoord.xy), uD);\ncol = vec3(floor(g * uL + off) / uL) * vec3(0.7, 0.85, 1.0);', uniforms: { uL: v.l, uD: v.d } }),
-          code: (v) => `// quantise to ${v.l} levels\ncol = floor(g * ${f(v.l, 1)} + ${v.d ? 'bayer4(gl_FragCoord.xy)' : '0.5'}) / ${f(v.l, 1)};`,
+          code: (v) => `${FRAG_TOP}
+${v.d ? `\n${BAYER_DECL}\n` : ''}
+${MAIN_START}
+// a slow gradient: 0.1 on the left → 0.9 on the right
+float g = uv.x * 0.8 + 0.1;
+// quantise to ${v.l} levels: scale up, round down, scale back.
+// ${v.d ? '+ bayer4: each pixel rounds at a different threshold → fine noise' : '+ 0.5: round to the nearest level → hard bands'}
+col = vec3(floor(g * ${f(v.l, 1)} + ${v.d ? 'bayer4(gl_FragCoord.xy)' : '0.5'}) / ${f(v.l, 1)});
+${MAIN_END}`,
           quiz: { q: 'Why does dithered transparency not need sorting?', options: ['Each pixel is either fully drawn (writing depth) or discarded — no blending', 'The GPU sorts it automatically', 'It only works on opaque objects behind it'], answer: 0, explain: 'It\'s an alpha test with a per-pixel threshold.' },
         },
       ],

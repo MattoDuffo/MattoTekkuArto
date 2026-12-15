@@ -49,7 +49,7 @@ js/core/      renderer (one shared WebGL context), runner, progress store, pract
 js/engines/   game engines (mcq, slider, numeric, order, paint, tap, codefill, buckets, vector, custom)
 js/views/     screens
 js/content/   the curriculum, one file per topic  ← see js/content/README.md to add content
-tools/        validate.mjs (compiles every shader + runs every generator), audit-order.mjs, e2e.mjs, shot.mjs
+tools/        validate.mjs (compiles every shader + runs every generator), audit-order.mjs, audit-snippets.mjs, e2e.mjs, shot.mjs
 ```
 
 ## Tooling (needs Node + Playwright)
@@ -57,6 +57,7 @@ tools/        validate.mjs (compiles every shader + runs every generator), audit
 ```
 node tools/validate.mjs [topicId]          # content validator (WebGL in headless Chromium)
 node tools/audit-order.mjs [--json]        # flags game questions that use a term before its lesson teaches it
+node tools/audit-snippets.mjs [topicId]    # every lesson snippet: declared context + a comment per line
 node tools/e2e.mjs /tmp/out [conceptId..]  # plays through lessons & games automatically
 node tools/shot.mjs /tmp/out "#/topics"    # iPhone-sized screenshots
 ```

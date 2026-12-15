@@ -1,5 +1,22 @@
 // Topic — Patterns & repetition: fract tiling, floor cell ids, checkers, bricks, polar coords, radial repeat, mirroring.
-import { tf, q, distinct, BW, GRAY3, f, n, G } from './_kit.js';
+import { tf, q, distinct, BW, GRAY3, f, n, G, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
+
+// ---------------------------------------------------------------- display snippets
+/** A complete, commented fragment snippet: app inputs, optional globals (uniforms, helpers), main() body. */
+const frag = (body, globals = '') => `${FRAG_TOP}\n${globals ? globals + '\n' : ''}\n${MAIN_START}\n${body}\n${MAIN_END}`;
+/** The topic's radRep helper, written out with comments (display only). */
+const RADREP_DECL = `// fold every pie slice onto the one pointing right (+x):
+// p = point measured from the centre, n = number of slices
+vec2 radRep(vec2 p, float n) {
+  // angle covered by one slice (a full turn / n)
+  float s = TAU / n;
+  // this point's angle around the centre (−π..π)
+  float a = atan(p.y, p.x);
+  // angle inside its own slice: −s/2 .. +s/2, 0 = slice middle
+  a = mod(a + s * 0.5, s) - s * 0.5;
+  // same distance from the centre, at the folded angle
+  return length(p) * vec2(cos(a), sin(a));
+}`;
 
 // ---------------------------------------------------------------- shared GLSL helpers
 const D = `
@@ -74,13 +91,22 @@ export default {
 <p><b>Tile</b>: <code>vec2 g = fract(uv * N);</code> → N×N tiles, each with its own 0..1 coords.</p>
 <p><b>Cell id</b>: <code>vec2 id = floor(uv * N);</code> → (0,0) bottom-left … (N−1, N−1). <code>uv * N = id + g</code>.</p>
 <p><b>Random per tile</b>: <code>hash(id)</code> — same id, same number.</p>
-<pre class="code">float stripes = mod(floor(uv.x * N), 2.0);
+<pre class="code">${frag(`// how many tiles per side
+float N = 4.0;
+// stripes: column number → odd 1, even 0
+float stripes = mod(floor(uv.x * N), 2.0);
+// checker: column + row → odd 1, even 0
 float checker = mod(floor(uv.x * N) + floor(uv.y * N), 2.0);
-float diag    = step(0.5, fract((uv.x + uv.y) * N));
-// bricks: shift odd rows by half a brick
+// diagonal stripes: uv.x + uv.y is the same along each ↘ diagonal
+float diag = step(0.5, fract((uv.x + uv.y) * N));
+// bricks: 4 bricks across, 8 rows (a brick is 1×1 in p)
 vec2 p = uv * vec2(4.0, 8.0);
+// shift every odd row by half a brick
 p.x += 0.5 * mod(floor(p.y), 2.0);
-vec2 g = fract(p);</pre>
+// position inside the brick, 0..1 (draw the brick with this)
+vec2 g = fract(p);
+// show one of them, e.g. the checker
+col = vec3(checker);`)}</pre>
 <p><b>Polar</b>: <code>p = uv - 0.5; r = length(p); a = atan(p.y, p.x);</code> (a: −π..π, 0 = right, counter-clockwise). Rays: <code>fract(a / TAU * N)</code>.</p>
 <p><b>Radial repeat</b>: <code>s = TAU / N; a = mod(a + s/2, s) - s/2; p = r * vec2(cos(a), sin(a));</code></p>
 <p><b>Mirror</b>: <code>p = abs(p)</code> folds space. Mirrored tiling: <code>abs(fract(x) - 0.5) * 2.0</code>.</p>
@@ -99,45 +125,66 @@ vec2 g = fract(p);</pre>
           controls: [{ name: 'n', label: 'N', min: 1, max: 6, step: 1, value: 3 }],
           shader: (v) => S('col = vec3(uv.x * uN);', { uN: v.n }),
           graph: { fns: (v) => [{ f: (x) => x * v.n, label: 'uv.x * N' }], opts: (v) => ({ xmin: 0, xmax: 1, ymin: -0.2, ymax: Math.max(1.2, v.n + 0.2) }) },
-          code: (v) => `col = vec3(uv.x * ${f(v.n)}); // goes 0 → ${v.n}, but colour clamps at 1`,
+          code: (v) => frag(`// brightness = uv.x × ${v.n}: goes 0 → ${v.n} across the image,
+// but a colour can't be brighter than 1, so most of it is plain white
+col = vec3(uv.x * ${f(v.n)});`),
         },
         {
           title: 'fract: keep what\'s after the dot',
           body: `<p><code>fract(x)</code> throws away the whole-number part and keeps the rest:</p>
-<pre class="code">fract(0.3) = 0.3
-fract(1.3) = 0.3
+<pre class="math">fract(0.3)  = 0.3
+fract(1.3)  = 0.3
 fract(2.75) = 0.75</pre>
 <p>So <code>fract(uv.x * N)</code> climbs 0 → 1, <b>jumps back to 0</b>, climbs again… N times. A sawtooth.</p>`,
           controls: [{ name: 'n', label: 'N', min: 1, max: 8, step: 1, value: 3 }],
           graph: { fns: (v) => [{ f: (x) => fr(x * v.n), label: 'fract(uv.x * N)' }], opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.1 } },
           shader: (v) => S('col = vec3(fract(uv.x * uN));', { uN: v.n }),
-          code: (v) => `col = vec3(fract(uv.x * ${f(v.n)})); // ${v.n} ramps`,
+          code: (v) => frag(`// uv.x × ${v.n} runs 0 → ${v.n}; fract keeps only what's after the dot,
+// so the brightness climbs 0 → 1 and restarts: ${v.n} ramps
+col = vec3(fract(uv.x * ${f(v.n)}));`),
           quiz: { q: 'fract(3.7) = ?', options: ['3', '0.7', '0.3'], answer: 1, explain: 'Drop the whole part (3), keep 0.7.' },
         },
         {
           title: 'In 2D: each tile gets its own uv',
           body: `<p>Do it on both axes at once:</p>
-<pre class="code">vec2 g = fract(uv * N);
-col = vec3(g, 0.0);</pre>
+<pre class="code">${frag(`// how many tiles per side
+float N = 3.0;
+// this pixel's position inside its own tile (0..1 on x and y)
+vec2 g = fract(uv * N);
+// red = g.x, green = g.y: each tile shows the full uv square
+col = vec3(g, 0.0);`)}</pre>
 <p>Remember <code>col = vec3(uv, 0.0)</code> draws black → red → green → yellow. Now you get <b>N×N mini copies</b> of that square. Inside every tile, <code>g</code> goes 0..1 exactly like uv did.</p>
 <div class="note">Key idea: <code>g</code> is a "local uv" for the tile. Anything you can draw with uv, you can draw with g — and it repeats.</div>`,
           controls: [{ name: 'n', label: 'N', min: 1, max: 8, step: 1, value: 3 }],
           shader: (v) => S('vec2 g = fract(uv * uN);\ncol = vec3(g, 0.0);', { uN: v.n }),
-          code: (v) => `vec2 g = fract(uv * ${f(v.n)});\ncol = vec3(g, 0.0);`,
+          code: (v) => frag(`// ${v.n}×${v.n} tiles: g = position inside this pixel's tile (0..1)
+vec2 g = fract(uv * ${f(v.n)});
+// red = g.x, green = g.y: a mini copy of the uv square per tile
+col = vec3(g, 0.0);`),
         },
         {
           title: 'Draw once, get many',
           body: `<p>Draw a circle in the middle of the <b>local</b> uv (0.5, 0.5) — you get one per tile:</p>
-<pre class="code">vec2 g = fract(uv * N);
+<pre class="code">${frag(`// how many tiles per side
+float N = 4.0;
+// circle radius, in tile units (0.5 = touches the tile edges)
+float r = 0.3;
+// position inside this pixel's tile (0..1)
+vec2 g = fract(uv * N);
+// distance from the middle of the tile
 float d = length(g - 0.5);
-if (d < r) col = vec3(1.0);</pre>
+// close enough to the middle → white
+if (d < r) col = vec3(1.0);`)}</pre>
 <div class="analogy">🧱 <b>Analogy:</b> a rubber stamp. You carve one design (the tile), then stamp it across the whole wall. fract is the stamping.</div>`,
           controls: [
             { name: 'n', label: 'N (tiles per side)', min: 1, max: 10, step: 1, value: 4 },
             { name: 'r', label: 'r (in tile units)', min: 0.05, max: 0.7, step: 0.01, value: 0.3 },
           ],
           shader: (v) => S('vec2 g = fract(uv * uN);\ncol = vec3(0.1, 0.11, 0.16);\nif (length(g - 0.5) < uR) col = vec3(1.0, 0.72, 0.3);', { uN: v.n, uR: v.r }),
-          code: (v) => `vec2 g = fract(uv * ${f(v.n)});\nif (length(g - 0.5) < ${f(v.r, 2)}) col = orange;${v.r > 0.5 ? '\n// r > 0.5: the circle is cut off at the tile border!' : ''}`,
+          code: (v) => frag(`// position inside this pixel's tile (${v.n}×${v.n} tiles)
+vec2 g = fract(uv * ${f(v.n)});
+// within ${f(v.r, 2)} of the tile's middle → orange${v.r > 0.5 ? '\n// (r > 0.5: the circle is cut off at the tile border!)' : ''}
+if (length(g - 0.5) < ${f(v.r, 2)}) col = vec3(1.0, 0.72, 0.3);`),
           after: '<div class="tip">💡 Unity Shader Graph: <b>Tiling And Offset</b> node = <code>uv * tiling + offset</code>, then <b>Fraction</b>. Unreal: multiply TexCoord, then <b>Frac</b>.</div>',
           quiz: { q: 'Why is r measured in "tile units"?', options: ['Because the circle is drawn using g, which goes 0..1 inside each tile', 'Because uv is always 0..1', 'It isn\'t, r is in pixels'], answer: 0, explain: 'g is the local uv. r = 0.5 touches the tile edges no matter how many tiles there are.' },
         },
@@ -150,7 +197,10 @@ if (d < r) col = vec3(1.0);</pre>
             { name: 'ny', label: 'tiles in y', min: 1, max: 8, step: 1, value: 2 },
           ],
           shader: (v) => S('vec2 g = fract(uv * vec2(uNx, uNy));\ncol = vec3(g, 0.0) * 0.5;\nif (length(g - 0.5) < 0.3) col = vec3(1.0, 0.72, 0.3);', { uNx: v.nx, uNy: v.ny }),
-          code: (v) => `vec2 g = fract(uv * vec2(${f(v.nx)}, ${f(v.ny)}));\nif (length(g - 0.5) < 0.3) col = orange;`,
+          code: (v) => frag(`// ${v.nx} tiles across, ${v.ny} up: g = position inside the tile
+vec2 g = fract(uv * vec2(${f(v.nx)}, ${f(v.ny)}));
+// a circle in g space: squashed on screen when tiles aren't square
+if (length(g - 0.5) < 0.3) col = vec3(1.0, 0.72, 0.3);`),
           quiz: { q: 'With uv * vec2(4.0, 2.0), the tiles are…', options: ['Wider than they are tall', 'Taller than they are wide', 'Square'], answer: 1, explain: '4 tiles across → each is 0.25 wide. 2 tiles up → each is 0.5 tall. So they are tall.' },
         },
       ],
@@ -255,12 +305,15 @@ if (d < r) col = vec3(1.0);</pre>
         {
           title: 'floor: which tile am I in?',
           body: `<p><code>fract</code> told us <i>where inside</i> a tile we are. Its partner <code>floor</code> tells us <b>which tile</b>:</p>
-<pre class="code">floor(2.6) = 2.0   // round DOWN to a whole number</pre>
+<pre class="math">floor(2.6) = 2.0   (rounds DOWN)</pre>
 <p><code>floor(uv.x * N)</code> gives 0 for the first tile, 1 for the next, … up to N − 1. Divide by N − 1 to see it as brightness: a staircase.</p>`,
           controls: [{ name: 'n', label: 'N', min: 2, max: 8, step: 1, value: 4 }],
           graph: { fns: (v) => [{ f: (x) => Math.min(Math.floor(x * v.n), v.n - 1), label: 'floor(uv.x * N)' }], opts: (v) => ({ xmin: 0, xmax: 1, ymin: -0.3, ymax: v.n }) },
           shader: (v) => S('col = vec3(floor(uv.x * uN) / (uN - 1.0));', { uN: v.n }),
-          code: (v) => `float id = floor(uv.x * ${f(v.n)}); // 0, 1, … ${v.n - 1}\ncol = vec3(id / ${f(v.n - 1)});`,
+          code: (v) => frag(`// which column this pixel is in: 0, 1, … ${v.n - 1}
+float id = floor(uv.x * ${f(v.n)});
+// divide by the last id so it fits 0..1 as brightness: a staircase
+col = vec3(id / ${f(v.n - 1)});`),
         },
         {
           title: 'id + fract = the full address',
@@ -272,23 +325,36 @@ if (d < r) col = vec3(1.0);</pre>
             { name: 'px', label: 'probe uv.x', min: 0, max: 0.99, step: 0.01, value: 0.65 },
           ],
           shader: (v) => S('float x = uv.x * uN;\ncol = vec3(0.15 + 0.6 * floor(x) / uN, 0.2, 0.15 + 0.6 * fract(x));\ncol += 0.5 * tileLines(uv, vec2(uN, 1.0));\ncol = mix(col, vec3(1.0), 1.0 - smoothstep(0.003, 0.006, abs(uv.x - uP)));', { uN: v.n, uP: v.px }),
-          code: (v) => { const x = r2(v.px * v.n); return `// uv.x = ${f(v.px, 2)}\nuv.x * ${f(v.n)} = ${f(x, 2)}\nfloor(${f(x, 2)}) = ${f(Math.floor(x))}   // tile id\nfract(${f(x, 2)}) = ${f(r2(fr(x)), 2)}   // position inside the tile`; },
+          mathLabel: '✏️ Worked numbers',
+          math: (v) => { const x = r2(v.px * v.n); return `uv.x = ${n(v.px)}\nuv.x × ${v.n} = ${n(x)}\nfloor(${n(x)}) = ${Math.floor(x)}      ← tile id (which tile)\nfract(${n(x)}) = ${n(r2(fr(x)))}   ← position inside the tile`; },
         },
         {
           title: '2D ids',
           body: `<p>With a <code>vec2</code>, every tile gets a 2D id:</p>
-<pre class="code">vec2 id = floor(uv * N);
-col = vec3(id / (N - 1.0), 0.0);</pre>
+<pre class="code">${frag(`// how many tiles per side
+float N = 4.0;
+// which tile: (column, row), from (0, 0) to (N − 1, N − 1)
+vec2 id = floor(uv * N);
+// red = column, green = row, both squeezed into 0..1
+col = vec3(id / (N - 1.0), 0.0);`)}</pre>
 <p>Bottom-left tile is (0, 0). Going right increases id.x (more red), going up increases id.y (more green). Each tile is one flat colour: every pixel inside it gets the <b>same</b> id.</p>`,
           controls: [{ name: 'n', label: 'N', min: 2, max: 8, step: 1, value: 4 }],
           shader: (v) => S('vec2 id = floor(uv * uN);\ncol = vec3(id / (uN - 1.0), 0.0);\ncol += 0.3 * tileLines(uv, vec2(uN));', { uN: v.n }),
-          code: (v) => `vec2 id = floor(uv * ${f(v.n)}); // (0,0) … (${v.n - 1},${v.n - 1})\ncol = vec3(id / ${f(v.n - 1)}, 0.0);`,
+          code: (v) => frag(`// which tile: (0,0) bottom-left … (${v.n - 1},${v.n - 1}) top-right
+vec2 id = floor(uv * ${f(v.n)});
+// red = column, green = row, squeezed into 0..1
+col = vec3(id / ${f(v.n - 1)}, 0.0);`),
           quiz: { q: 'With N = 4, what is the id of the top-right tile?', options: ['(4, 4)', '(3, 3)', '(1, 1)'], answer: 1, explain: 'ids start at 0, so with 4 tiles they go 0, 1, 2, 3. Top-right = (3, 3).' },
         },
         {
           title: 'A random value per tile',
           body: `<p>Feed the id into a <b>hash</b>: a function that turns any input into a random-looking number 0..1.</p>
-<pre class="code">float rnd = hash(id);</pre>
+<pre class="code">${frag(`// which tile this pixel is in (6×6 tiles)
+vec2 id = floor(uv * 6.0);
+// a random-looking 0..1, the same for every pixel of the tile
+float rnd = hash(id);
+// show it as grey
+col = vec3(rnd);`, decl('hash'))}</pre>
 <p>The important part: <b>same input → same output</b>. All pixels in a tile share the id, so they all get the same random value → each tile is one flat random grey.</p>
 <div class="analogy">🎲 Like giving every apartment number a fixed "random" paint colour from a lookup table. Apartment 23 is always teal, no matter who asks.</div>`,
           controls: [
@@ -296,25 +362,47 @@ col = vec3(id / (N - 1.0), 0.0);</pre>
             { name: 's', label: 'seed (added to id)', min: 0, max: 10, step: 1, value: 0 },
           ],
           shader: (v) => S('vec2 id = floor(uv * uN);\ncol = vec3(hash(id + uS));', { uN: v.n, uS: v.s }),
-          code: (v) => `vec2 id = floor(uv * ${f(v.n)});\ncol = vec3(hash(id + ${f(v.s)})); // new seed → new random layout`,
+          code: (v) => frag(`// which tile this pixel is in (${v.n}×${v.n} tiles)
+vec2 id = floor(uv * ${f(v.n)});
+// one random grey per tile; adding a seed (${v.s}) gives a new random layout
+col = vec3(hash(id + ${f(v.s)}));`, decl('hash')),
           after: '<div class="tip">Try hash(uv) instead of hash(id) in your head: every <i>pixel</i> would get its own value → TV static. Using the id is what makes it per-tile.</div>',
         },
         {
           title: 'Use the id to vary each tile',
           body: `<p>Now combine both: <b>g</b> (local uv) draws the shape, <b>id</b> decides how this particular copy looks.</p>
-<pre class="code">vec2 id = floor(uv * N);
-vec2 g  = fract(uv * N);
+<pre class="code">${frag(`// how many tiles per side
+float N = 5.0;
+// which tile (decides how this copy looks)
+vec2 id = floor(uv * N);
+// where inside the tile (draws the shape)
+vec2 g = fract(uv * N);
+// one random number per tile
 float rnd = hash(id);
-float r = 0.1 + 0.3 * rnd;                  // random size
-vec3 c = hsv2rgb(vec3(rnd, 0.6, 1.0));      // random colour
-if (length(g - 0.5) < r) col = c;</pre>
+// random size: 0.1 .. 0.4
+float r = 0.1 + 0.3 * rnd;
+// random colour: rnd picks the hue
+vec3 c = hsv2rgb(vec3(rnd, 0.6, 1.0));
+// draw the circle in that colour
+if (length(g - 0.5) < r) col = c;`, decl('hash', 'hsv2rgb'))}</pre>
 <p>That's the recipe for star fields, random floor tiles, sprinkled decals…</p>`,
           controls: [
             { name: 'n', label: 'N', min: 2, max: 12, step: 1, value: 5 },
             { name: 'v', label: 'size variation', min: 0, max: 0.35, step: 0.01, value: 0.3 },
           ],
           shader: (v) => S('vec2 id = floor(uv * uN);\nvec2 g = fract(uv * uN);\nfloat rnd = hash(id);\nfloat r = 0.4 - uV + uV * rnd;\ncol = vec3(0.08, 0.09, 0.13);\nif (length(g - 0.5) < r) col = hsv2rgb(vec3(rnd, 0.6, 1.0));', { uN: v.n, uV: v.v }),
-          code: (v) => `float r = ${f(0.4 - v.v, 2)} + ${f(v.v, 2)} * hash(id);`,
+          code: (v) => frag(`// which tile this pixel is in (${v.n}×${v.n} tiles)
+vec2 id = floor(uv * ${f(v.n)});
+// where inside that tile (0..1)
+vec2 g = fract(uv * ${f(v.n)});
+// one random number per tile
+float rnd = hash(id);
+// random radius: ${f(0.4 - v.v, 2)} .. 0.4 (the slider sets the spread)
+float r = ${f(0.4 - v.v, 2)} + ${f(v.v, 2)} * rnd;
+// dark background
+col = vec3(0.08, 0.09, 0.13);
+// the dot, coloured by the same random number
+if (length(g - 0.5) < r) col = hsv2rgb(vec3(rnd, 0.6, 1.0));`, decl('hash', 'hsv2rgb')),
         },
       ],
       games: [
@@ -413,11 +501,18 @@ if (length(g - 0.5) < r) col = c;</pre>
           title: 'Stripes: odd or even?',
           body: `<p><code>mod(x, 2.0)</code> is the remainder after dividing by 2: <b>0 for even</b> numbers, <b>1 for odd</b>.</p>
 <p>Apply it to the tile id and every other tile lights up:</p>
-<pre class="code">float s = mod(floor(uv.x * N), 2.0); // 0,1,0,1,…</pre>`,
+<pre class="code">${frag(`// how many stripes across
+float N = 6.0;
+// column number (0, 1, 2, …), then its remainder after ÷ 2: 0, 1, 0, 1, …
+float s = mod(floor(uv.x * N), 2.0);
+// odd columns white, even columns black
+col = vec3(s);`)}</pre>`,
           controls: [{ name: 'n', label: 'N', min: 2, max: 16, step: 1, value: 6 }],
           graph: { fns: (v) => [{ f: (x) => G.mod(Math.floor(x * v.n), 2), label: 'mod(floor(uv.x*N), 2)' }], opts: { xmin: 0, xmax: 1, ymin: -0.2, ymax: 1.2 } },
           shader: (v) => S('col = vec3(mod(floor(uv.x * uN), 2.0));', { uN: v.n }),
-          code: (v) => `col = vec3(mod(floor(uv.x * ${f(v.n)}), 2.0));`,
+          code: (v) => frag(`// column number (0 … ${v.n - 1}), remainder after ÷ 2:
+// odd columns → 1 (white), even columns → 0 (black)
+col = vec3(mod(floor(uv.x * ${f(v.n)}), 2.0));`),
           after: '<div class="tip">HLSL has <code>fmod</code>, which behaves differently for negative numbers. GLSL <code>mod</code> is always ≥ 0 for a positive divisor. Unreal: Fmod node; Unity: Modulo node.</div>',
         },
         {
@@ -429,14 +524,23 @@ if (length(g - 0.5) < r) col = c;</pre>
             { name: 't', label: 't (threshold)', min: 0.05, max: 0.95, step: 0.05, value: 0.5 },
           ],
           shader: (v) => S('col = vec3(step(uT, fract(uv.x * uN)));', { uN: v.n, uT: v.t }),
-          code: (v) => `col = vec3(step(${f(v.t, 2)}, fract(uv.x * ${f(v.n)})));\n// white part of each stripe: ${Math.round((1 - v.t) * 100)}%`,
+          code: (v) => frag(`// fract: position across each of the ${v.n} tiles (0..1);
+// step: white once that position passes ${f(v.t, 2)}
+// → the white part of each stripe is ${Math.round((1 - v.t) * 100)}%
+col = vec3(step(${f(v.t, 2)}, fract(uv.x * ${f(v.n)})));`),
           quiz: { q: 'With t = 0.8, the white stripes are…', options: ['Thin (20% of each tile)', 'Thick (80% of each tile)', 'Half and half'], answer: 0, explain: 'White only where fract > 0.8: the last 20% of each tile.' },
         },
         {
           title: 'Checkerboard = add the ids',
           body: `<p>The classic checker:</p>
-<pre class="code">vec2 id = floor(uv * N);
-float c = mod(id.x + id.y, 2.0);</pre>
+<pre class="code">${frag(`// how many tiles per side
+float N = 4.0;
+// which tile: (column, row)
+vec2 id = floor(uv * N);
+// column + row: even → 0 (black), odd → 1 (white)
+float c = mod(id.x + id.y, 2.0);
+// show it
+col = vec3(c);`)}</pre>
 <p><b>Why it works:</b> step one tile in <i>any</i> direction (right or up) and id.x + id.y changes by 1 → even flips to odd. So neighbours always differ. The table shows the sums for a 4×4 board.</p>`,
           controls: [{ name: 'n', label: 'N', min: 2, max: 12, step: 1, value: 4 }],
           shader: (v) => S('vec2 id = floor(uv * uN);\ncol = vec3(mod(id.x + id.y, 2.0));', { uN: v.n }),
@@ -452,36 +556,57 @@ float c = mod(id.x + id.y, 2.0);</pre>
             }
             el.append(tbl);
           },
-          code: (v) => `vec2 id = floor(uv * ${f(v.n)});\ncol = vec3(mod(id.x + id.y, 2.0)); // even sum → black, odd → white`,
+          code: (v) => frag(`// which tile: (column, row), ${v.n}×${v.n} tiles
+vec2 id = floor(uv * ${f(v.n)});
+// column + row: even sum → black, odd → white
+col = vec3(mod(id.x + id.y, 2.0));`),
           after: '<p class="small dim">The prelude has <code>checker(uv, n)</code> doing exactly this.</p>',
         },
         {
           title: 'Diagonal stripes',
           body: `<p><code>uv.x + uv.y</code> has the <b>same value along every diagonal line</b> (↘ direction): (0.2, 0.3) and (0.4, 0.1) both give 0.5.</p>
 <p>So stripes made from it run diagonally:</p>
-<pre class="code">col = vec3(step(0.5, fract((uv.x + uv.y) * N)));</pre>
+<pre class="code">${frag(`// how many stripes
+float N = 4.0;
+// uv.x + uv.y is the same all along each ↘ diagonal;
+// fract repeats it N times, step makes half of each repeat white
+col = vec3(step(0.5, fract((uv.x + uv.y) * N)));`)}</pre>
 <p><code>uv.x - uv.y</code> gives the other diagonal. And any direction works with <code>dot(uv, dir)</code> — the angle slider.</p>`,
           controls: [
             { name: 'n', label: 'N', min: 1, max: 10, step: 1, value: 4 },
             { name: 'a', label: 'angle (degrees)', min: 0, max: 180, step: 5, value: 45 },
           ],
           shader: (v) => S('vec2 dir = vec2(cos(uA), sin(uA));\ncol = vec3(step(0.5, fract(dot(uv, dir) * uN)));', { uN: v.n, uA: (v.a * Math.PI) / 180 }),
-          code: (v) => { const c = Math.cos((v.a * Math.PI) / 180), s = Math.sin((v.a * Math.PI) / 180); return `vec2 dir = vec2(${f(c, 2)}, ${f(s, 2)}); // ${v.a}°${v.a === 45 ? ' ≈ uv.x + uv.y (scaled)' : v.a === 0 ? ' → just uv.x' : v.a === 90 ? ' → just uv.y' : ''}\ncol = vec3(step(0.5, fract(dot(uv, dir) * ${f(v.n)})));`; },
+          code: (v) => { const c = Math.cos((v.a * Math.PI) / 180), s = Math.sin((v.a * Math.PI) / 180); return frag(`// the direction the value grows in: ${v.a}° = (cos, sin)${v.a === 45 ? '\n// (at 45° this is uv.x + uv.y, scaled)' : v.a === 0 ? '\n// (at 0° this is just uv.x)' : v.a === 90 ? '\n// (at 90° this is just uv.y)' : ''}
+vec2 dir = vec2(${f(c, 2)}, ${f(s, 2)});
+// dot: how far along dir this pixel is; repeat ${v.n}× and keep half white
+col = vec3(step(0.5, fract(dot(uv, dir) * ${f(v.n)})));`); },
           after: '<div class="note">The stripes run <b>perpendicular</b> to dir: dir points the way the value grows, the stripes are the lines where it stays constant.</div>',
         },
         {
           title: 'Grid lines (graph paper)',
           body: `<p>Stripes in both directions combined with <code>max</code> (= "either one") give a grid:</p>
-<pre class="code">vec2 g = fract(uv * N);
+<pre class="code">${frag(`// how many cells per side
+float N = 8.0;
+// line width, as a fraction of a cell
+float w = 0.08;
+// position inside this pixel's cell (0..1)
+vec2 g = fract(uv * N);
+// 1 in a thin strip at the right edge of each cell (vertical lines)
 float lx = step(1.0 - w, g.x);
+// 1 in a thin strip at the top edge of each cell (horizontal lines)
 float ly = step(1.0 - w, g.y);
-col = vec3(max(lx, ly));</pre>`,
+// max = "either one": white on any line
+col = vec3(max(lx, ly));`)}</pre>`,
           controls: [
             { name: 'n', label: 'N', min: 2, max: 16, step: 1, value: 8 },
             { name: 'w', label: 'line width w', min: 0.02, max: 0.5, step: 0.01, value: 0.08 },
           ],
           shader: (v) => S('vec2 g = fract(uv * uN);\ncol = vec3(max(step(1.0 - uW, g.x), step(1.0 - uW, g.y)));', { uN: v.n, uW: v.w }),
-          code: (v) => `vec2 g = fract(uv * ${f(v.n)});\ncol = vec3(max(step(${f(1 - v.w, 2)}, g.x), step(${f(1 - v.w, 2)}, g.y)));`,
+          code: (v) => frag(`// position inside this pixel's cell (${v.n}×${v.n} cells)
+vec2 g = fract(uv * ${f(v.n)});
+// white near the right edge (g.x) OR the top edge (g.y) of the cell
+col = vec3(max(step(${f(1 - v.w, 2)}, g.x), step(${f(1 - v.w, 2)}, g.y)));`),
           quiz: { q: 'What would min() instead of max() give?', options: ['Only the small squares where both lines cross', 'The same grid', 'A checkerboard'], answer: 0, explain: 'min = "both": white only where a vertical AND a horizontal line overlap — little dots at the crossings.' },
         },
       ],
@@ -588,23 +713,50 @@ col = vec3(max(lx, ly));</pre>`,
         {
           title: 'Step 1: which row am I in?',
           body: `<p>Scale uv so a brick is 1×1 in <code>p</code>, then the row number is just <code>floor(p.y)</code> (cell ids!).</p>
-<pre class="code">vec2 p = uv * vec2(4.0, 8.0); // 4 bricks across, 8 rows
+<pre class="code">${frag(`// 4 bricks across, 8 rows: one brick is 1×1 in p
+vec2 p = uv * vec2(4.0, 8.0);
+// row number: 0 at the bottom, 1, 2, …
 float row = floor(p.y);
-float odd = mod(row, 2.0);     // 1 on odd rows, 0 on even</pre>
+// 1 on odd rows, 0 on even rows
+float odd = mod(row, 2.0);
+// show odd rows as white
+col = vec3(odd);`)}</pre>
 <p>Below: odd rows highlighted.</p>`,
           shader: S('vec2 p = uv * vec2(4.0, 8.0);\nfloat odd = mod(floor(p.y), 2.0);\ncol = mix(vec3(0.15), vec3(0.3, 0.8, 1.0), odd);\ncol = mix(col, vec3(0.0), tileLines(uv, vec2(4.0, 8.0)));'),
-          code: 'vec2 p = uv * vec2(4.0, 8.0);\nfloat odd = mod(floor(p.y), 2.0);\ncol = mix(dark, blue, odd); // rows 1, 3, 5, 7 are blue',
+          code: frag(`// 4 bricks across, 8 rows: one brick is 1×1 in p
+vec2 p = uv * vec2(4.0, 8.0);
+// 1 on odd rows, 0 on even rows
+float odd = mod(floor(p.y), 2.0);
+// dark grey on even rows, blue on odd rows (1, 3, 5, 7)
+col = mix(vec3(0.15), vec3(0.3, 0.8, 1.0), odd);`),
           quiz: { q: 'Row 0 is at the bottom. Is row 0 "odd"?', options: ['No — mod(0, 2) = 0', 'Yes', 'Depends on N'], answer: 0, explain: '0 is even. So the bottom row is not shifted.' },
         },
         {
           title: 'Step 2: shift the odd rows',
           body: `<p>Add the offset to <code>p.x</code> <b>before</b> taking fract. Only odd rows get it, because odd is 0 elsewhere:</p>
-<pre class="code">p.x += offset * mod(floor(p.y), 2.0);
-vec2 g = fract(p);   // local brick coords</pre>
+<pre class="code">${frag(`// how far odd rows slide, in bricks (0.5 = half a brick)
+float offset = 0.5;
+// 4 bricks across, 8 rows
+vec2 p = uv * vec2(4.0, 8.0);
+// slide odd rows (even rows: × 0 = no shift)
+p.x += offset * mod(floor(p.y), 2.0);
+// position inside this (shifted) brick, 0..1
+vec2 g = fract(p);
+// show it, like a mini uv per brick
+col = vec3(g, 0.0);`)}</pre>
 <p>Slide the offset: 0 = grid, 0.5 = proper brick, 1.0 = …back to a grid (shifting by a whole brick changes nothing!).</p>`,
           controls: [{ name: 'o', label: 'offset', min: 0, max: 1, step: 0.05, value: 0.5 }],
           shader: (v) => S('vec2 p = uv * vec2(4.0, 8.0);\np.x += uO * mod(floor(p.y), 2.0);\nvec2 g = fract(p);\nfloat m = step(0.06, g.x) * step(0.12, g.y);\ncol = mix(vec3(0.85), vec3(0.7, 0.3, 0.2), m);', { uO: v.o }),
-          code: (v) => `vec2 p = uv * vec2(4.0, 8.0);\np.x += ${f(v.o, 2)} * mod(floor(p.y), 2.0);\nvec2 g = fract(p);\nfloat brick = step(0.06, g.x) * step(0.12, g.y); // mortar where g is near 0`,
+          code: (v) => frag(`// 4 bricks across, 8 rows
+vec2 p = uv * vec2(4.0, 8.0);
+// slide odd rows by ${f(v.o, 2)} of a brick
+p.x += ${f(v.o, 2)} * mod(floor(p.y), 2.0);
+// position inside this brick, 0..1
+vec2 g = fract(p);
+// 0 in a thin strip at the left and bottom (the mortar), 1 in the brick
+float brick = step(0.06, g.x) * step(0.12, g.y);
+// light grey mortar, red-brown brick
+col = mix(vec3(0.85), vec3(0.7, 0.3, 0.2), brick);`),
           after: '<div class="note">Order matters: <b>offset first, then fract/floor</b>. The offset moves the bricks; fract then cuts the shifted space into tiles.</div>',
         },
         {
@@ -617,7 +769,20 @@ vec2 g = fract(p);   // local brick coords</pre>
             { name: 'w', label: 'mortar', min: 0, max: 0.3, step: 0.01, value: 0.06 },
           ],
           shader: (v) => S('vec2 p = uv * vec2(uNx, uNy);\np.x += 0.5 * mod(floor(p.y), 2.0);\nvec2 g = fract(p);\nvec2 id = floor(p);\nfloat m = step(uW * 0.5, g.x) * step(uW, g.y);\nvec3 b = vec3(0.7, 0.3, 0.2) * (0.8 + 0.4 * hash(id));\ncol = mix(vec3(0.85), b, m);', { uNx: v.nx, uNy: v.ny, uW: v.w }),
-          code: (v) => `vec2 p = uv * vec2(${f(v.nx)}, ${f(v.ny)});\np.x += 0.5 * mod(floor(p.y), 2.0);\nvec2 g = fract(p);\nvec2 id = floor(p);  // per-brick id → random tint with hash(id)\nfloat m = step(${f(v.w / 2, 3)}, g.x) * step(${f(v.w, 2)}, g.y);`,
+          code: (v) => frag(`// ${v.nx} bricks across, ${v.ny} rows
+vec2 p = uv * vec2(${f(v.nx)}, ${f(v.ny)});
+// slide odd rows by half a brick
+p.x += 0.5 * mod(floor(p.y), 2.0);
+// position inside the brick, 0..1
+vec2 g = fract(p);
+// which brick (taken after the shift, so it follows the bricks)
+vec2 id = floor(p);
+// 1 in the brick, 0 in the mortar strips (bricks are wider, so x gets half)
+float m = step(${f(v.w / 2, 3)}, g.x) * step(${f(v.w, 2)}, g.y);
+// brick colour with a random brightness per brick
+vec3 b = vec3(0.7, 0.3, 0.2) * (0.8 + 0.4 * hash(id));
+// mortar grey or brick colour
+col = mix(vec3(0.85), b, m);`, decl('hash')),
           after: '<p class="small dim">Bonus: each brick has a random tint from <code>hash(id)</code> — the id is taken <i>after</i> the shift, so it follows the bricks.</p>',
         },
         {
@@ -628,7 +793,22 @@ vec2 g = fract(p);   // local brick coords</pre>
 <li><code>p.x += uTime * (odd * 2.0 - 1.0)</code> — rows sliding in opposite directions (conveyor belts!)</li></ul>`,
           controls: [{ name: 'm', label: 'mode (0 brick, 1 staircase, 2 sliding)', min: 0, max: 2, step: 1, value: 2 }],
           shader: (v) => S('vec2 p = uv * vec2(4.0, 8.0);\nfloat row = floor(p.y);\nfloat odd = mod(row, 2.0);\nif (uM < 0.5) p.x += 0.5 * odd;\nelse if (uM < 1.5) p.x += 0.25 * row;\nelse p.x += uTime * 0.5 * (odd * 2.0 - 1.0);\nvec2 g = fract(p);\nfloat m = step(0.05, g.x) * step(0.1, g.y);\ncol = mix(vec3(0.85), vec3(0.3, 0.5, 0.8), m);', { uM: v.m }),
-          code: (v) => ['p.x += 0.5 * odd;', 'p.x += 0.25 * row;', 'p.x += uTime * 0.5 * (odd * 2.0 - 1.0); // +1 or −1'][v.m],
+          code: (v) => frag(`// 4 bricks across, 8 rows
+vec2 p = uv * vec2(4.0, 8.0);
+// row number: 0 at the bottom, 1, 2, …
+float row = floor(p.y);
+// 1 on odd rows, 0 on even rows
+float odd = mod(row, 2.0);
+${[`// brick: odd rows slide half a brick
+p.x += 0.5 * odd;`, `// staircase: each row slides a quarter brick more than the one below
+p.x += 0.25 * row;`, `// conveyor belts: odd × 2 − 1 is +1 or −1, so rows slide opposite ways over time
+p.x += uTime * 0.5 * (odd * 2.0 - 1.0);`][v.m]}
+// position inside the brick, 0..1
+vec2 g = fract(p);
+// 1 in the brick, 0 in the mortar
+float m = step(0.05, g.x) * step(0.1, g.y);
+// grey mortar, blue tiles
+col = mix(vec3(0.85), vec3(0.3, 0.5, 0.8), m);`, v.m === 2 ? uniform('float', 'uTime', 'seconds since start (sent by the app every frame)') : ''),
         },
       ],
       games: [
@@ -698,9 +878,14 @@ vec2 g = fract(p);   // local brick coords</pre>
           title: 'Two new numbers: how far, which way',
           body: `<p>Instead of "x across, y up", describe a pixel by:</p>
 <ul><li><b>r</b> — how far from the centre: <code>length(p)</code></li><li><b>a</b> — which direction: <code>atan(p.y, p.x)</code></li></ul>
-<pre class="code">vec2 p = uv - 0.5;        // centre at (0, 0)
+<pre class="code">${frag(`// measure from the centre of the image: (0, 0) in the middle
+vec2 p = uv - 0.5;
+// how far from the centre
 float r = length(p);
-float a = atan(p.y, p.x); // angle in radians</pre>
+// which direction, as an angle in radians (−π..π, 0 = right)
+float a = atan(p.y, p.x);
+// show the distance (× 2 so the edge reaches 1)
+col = vec3(r * 2.0);`)}</pre>
 <div class="analogy">📡 A radar screen or a clock: "the plane is 3 km away at 2 o'clock". That's polar.</div>`,
           shaders: [
             { spec: S('vec2 p = uv - 0.5;\ncol = vec3(length(p) * 2.0);'), label: 'r (× 2 to be visible)' },
@@ -718,41 +903,96 @@ float a = atan(p.y, p.x); // angle in radians</pre>
             { name: 'r', label: 'probe distance', min: 0.05, max: 0.45, step: 0.01, value: 0.3 },
           ],
           shader: (v) => { const a = (v.d * Math.PI) / 180; return S('vec2 p = uv - 0.5;\ncol = vec3(atan(p.y, p.x) / TAU + 0.5) * 0.7 + 0.3 * polarGrid(uv);\ncol = mix(col, vec3(1.0, 0.4, 0.3), 1.0 - smoothstep(0.003, 0.007, sdSegment(uv, vec2(0.5), uP)));\ncol = mix(col, vec3(1.0, 0.4, 0.3), mark(uv, uP, 0.018));', { uP: [0.5 + v.r * Math.cos(a), 0.5 + v.r * Math.sin(a)] }); },
-          code: (v) => { const a = (v.d * Math.PI) / 180; const x = v.r * Math.cos(a), y = v.r * Math.sin(a); return `vec2 p = vec2(${f(x, 2)}, ${f(y, 2)});\nfloat r = length(p);       // ${f(v.r, 2)}\nfloat a = atan(p.y, p.x);  // ${f(Math.atan2(y, x), 2)} rad = ${Math.round((Math.atan2(y, x) * 180) / Math.PI)}°`; },
+          code: (v) => { const a = (v.d * Math.PI) / 180; const x = v.r * Math.cos(a), y = v.r * Math.sin(a); return `// the probe's position, measured from the centre
+vec2 p = vec2(${f(x, 2)}, ${f(y, 2)});
+// its distance from the centre: ${f(v.r, 2)}
+float r = length(p);
+// its angle: ${f(Math.atan2(y, x), 2)} radians = ${Math.round((Math.atan2(y, x) * 180) / Math.PI)}°
+float a = atan(p.y, p.x);`; },
           after: '<div class="tip">HLSL calls it <code>atan2(y, x)</code> — same argument order. Watch out: GLSL\'s single-argument <code>atan(y/x)</code> loses which quadrant you\'re in.</div>',
           quiz: { q: 'What does atan(p.y, p.x) return for a pixel straight below the centre?', options: ['π/2 ≈ 1.57', '−π/2 ≈ −1.57', '0'], answer: 1, explain: 'Down is a quarter turn clockwise from "right" → negative: −π/2.' },
         },
         {
           title: 'Rays: repeat the angle',
           body: `<p>Turn the angle into "turns" (0..1 around the circle) by dividing by <code>TAU</code> (= 2π, a full turn). Then it's just like uv.x — and we already know how to make stripes from that!</p>
-<pre class="code">float t = a / TAU;                     // −0.5 .. 0.5 turns
-float rays = step(0.5, fract(t * N));  // N rays</pre>`,
+<pre class="code">${frag(`// how many rays
+float N = 8.0;
+// measure from the centre
+vec2 p = uv - 0.5;
+// angle in turns: −0.5 .. 0.5 (a full turn = 1)
+float t = atan(p.y, p.x) / TAU;
+// repeat N times around the circle, white on half of each repeat
+float rays = step(0.5, fract(t * N));
+// show the rays
+col = vec3(rays);`, decl('TAU'))}</pre>`,
           controls: [
             { name: 'n', label: 'N rays', min: 1, max: 24, step: 1, value: 8 },
             { name: 'w', label: 'threshold', min: 0.1, max: 0.9, step: 0.05, value: 0.5 },
           ],
           shader: (v) => S('vec2 p = uv - 0.5;\nfloat t = atan(p.y, p.x) / TAU;\ncol = mix(vec3(1.0, 0.85, 0.3), vec3(1.0, 0.45, 0.1), step(uW, fract(t * uN)));', { uN: v.n, uW: v.w }),
-          code: (v) => `vec2 p = uv - 0.5;\nfloat t = atan(p.y, p.x) / TAU;\nfloat rays = step(${f(v.w, 2)}, fract(t * ${f(v.n)}));`,
+          code: (v) => frag(`// measure from the centre
+vec2 p = uv - 0.5;
+// angle in turns: −0.5 .. 0.5
+float t = atan(p.y, p.x) / TAU;
+// ${v.n} repeats around the circle; 1 once past ${f(v.w, 2)} of each
+float rays = step(${f(v.w, 2)}, fract(t * ${f(v.n)}));
+// yellow and orange rays
+col = mix(vec3(1.0, 0.85, 0.3), vec3(1.0, 0.45, 0.1), rays);`, decl('TAU')),
           quiz: { q: 'Why use a whole number for N?', options: ['Otherwise the rays don\'t fit around the circle and there\'s a seam on the left', 'GLSL only accepts whole numbers', 'It doesn\'t matter'], answer: 0, explain: 'The angle jumps at ±π (left side). With a whole N, fract(t·N) is the same on both sides of the jump, so no seam.' },
         },
         {
           title: 'Pie slices',
           body: `<p>Remap the angle to 0..1 and compare it with a fill amount: a <b>pie chart</b> — or a radial progress bar / ability cooldown in a game UI.</p>
-<pre class="code">float t = atan(p.y, p.x) / TAU + 0.5;  // 0..1, starting on the left
-float pie = step(t, fill);</pre>`,
+<pre class="code">${frag(`// how much of the pie is filled (0..1)
+float fill = 0.65;
+// measure from the centre
+vec2 p = uv - 0.5;
+// angle in turns, + 0.5 → 0..1, starting on the left
+float t = atan(p.y, p.x) / TAU + 0.5;
+// 1 where the angle hasn't passed the fill amount yet
+float pie = step(t, fill);
+// show it
+col = vec3(pie);`, decl('TAU'))}</pre>`,
           controls: [{ name: 'k', label: 'fill', min: 0, max: 1, step: 0.01, value: 0.65 }],
           shader: (v) => S('vec2 p = uv - 0.5;\nfloat t = atan(p.y, p.x) / TAU + 0.5;\nfloat r = length(p);\ncol = vec3(0.1, 0.11, 0.16);\nif (r < 0.4 && r > 0.25) col = mix(vec3(0.25), vec3(0.3, 0.9, 0.6), step(t, uK));', { uK: v.k }),
-          code: (v) => `float t = atan(p.y, p.x) / TAU + 0.5;\nif (r < 0.4 && r > 0.25)               // ring\n  col = mix(grey, green, step(t, ${f(v.k, 2)}));`,
+          code: (v) => frag(`// measure from the centre
+vec2 p = uv - 0.5;
+// angle as 0..1 around the circle, starting on the left
+float t = atan(p.y, p.x) / TAU + 0.5;
+// distance from the centre
+float r = length(p);
+// dark background
+col = vec3(0.1, 0.11, 0.16);
+// only inside the ring: green where t < ${f(v.k, 2)} (filled), grey after
+if (r < 0.4 && r > 0.25) col = mix(vec3(0.25), vec3(0.3, 0.9, 0.6), step(t, ${f(v.k, 2)}));`, decl('TAU')),
           after: '<p class="small dim">It fills counter-clockwise starting from the left (where t = 0). Want it to start at the top and go clockwise, like a clock? Swap the arguments: <code>t = fract(atan(p.x, p.y) / TAU);</code></p>',
         },
         {
           title: 'Rings & spirals',
           body: `<p>Repeat the <b>radius</b> instead and you get rings: <code>fract(r * N)</code>. Mix angle and radius and you get a <b>spiral</b>:</p>
-<pre class="code">float s = fract(a / TAU + r * twist);</pre>
+<pre class="code">${frag(`// how strongly the stripes wind around
+float twist = 4.0;
+// measure from the centre
+vec2 p = uv - 0.5;
+// this pixel's angle (radians)
+float a = atan(p.y, p.x);
+// and its distance from the centre
+float r = length(p);
+// angle in turns, pushed further the further out we are → a spiral
+float s = fract(a / TAU + r * twist);
+// show it
+col = vec3(s);`, decl('TAU'))}</pre>
 <p>Moving outward (r grows) shifts the angle pattern → the stripes wind around.</p>`,
           controls: [{ name: 'k', label: 'twist', min: 0, max: 10, step: 0.5, value: 4 }],
           shader: (v) => S('vec2 p = uv - 0.5;\nfloat a = atan(p.y, p.x);\nfloat r = length(p);\ncol = vec3(step(0.5, fract(a / TAU * 3.0 + r * uK)));', { uK: v.k }),
-          code: (v) => `col = vec3(step(0.5, fract(a / TAU * 3.0 + r * ${f(v.k, 1)})));${v.k === 0 ? ' // twist 0 → straight rays' : ''}`,
+          code: (v) => frag(`// measure from the centre
+vec2 p = uv - 0.5;
+// this pixel's angle (radians)
+float a = atan(p.y, p.x);
+// and its distance from the centre
+float r = length(p);
+// 3 stripes around the circle, shifted by r × ${f(v.k, 1)} as we move out${v.k === 0 ? '\n// (twist 0 → straight rays)' : ''}
+col = vec3(step(0.5, fract(a / TAU * 3.0 + r * ${f(v.k, 1)})));`, decl('TAU')),
         },
       ],
       games: [
@@ -851,43 +1091,95 @@ float pie = step(t, fill);</pre>`,
 <p>The idea: chop the circle into N equal pie slices and make every slice show the <b>same</b> thing — exactly like fract chops a line into tiles.</p>`,
           controls: [{ name: 'n', label: 'N', min: 1, max: 16, step: 1, value: 6 }],
           shader: (v) => S('vec2 p = radRep(uv - 0.5, uN);\nfloat d = length(p - vec2(0.3, 0.0)) - 0.06;\ncol = vec3(0.1, 0.11, 0.16);\ncol = mix(col, vec3(1.0, 0.72, 0.3), 1.0 - smoothstep(-0.004, 0.004, d));', { uN: v.n }),
-          code: (v) => `vec2 p = radRep(uv - 0.5, ${f(v.n)}); // repeat ${v.n}×\nfloat d = length(p - vec2(0.3, 0.0)) - 0.06; // ONE dot, drawn on the right`,
+          code: (v) => frag(`// fold all ${v.n} pie slices onto the one pointing right
+vec2 p = radRep(uv - 0.5, ${f(v.n)});
+// distance to ONE dot drawn on the right (radius 0.06)
+float d = length(p - vec2(0.3, 0.0)) - 0.06;
+// dark background
+col = vec3(0.1, 0.11, 0.16);
+// orange inside the dot, with a soft edge
+col = mix(col, vec3(1.0, 0.72, 0.3), 1.0 - smoothstep(-0.004, 0.004, d));`, `${decl('TAU')}\n\n${RADREP_DECL}`),
         },
         {
           title: 'How it works',
           body: `<p>Inside <code>radRep</code> (it's 4 lines):</p>
-<pre class="code">float s = TAU / N;              // angle of one slice
-float a = atan(p.y, p.x);       // this pixel's angle
-a = mod(a + s * 0.5, s) - s * 0.5; // angle WITHIN its slice
-p = length(p) * vec2(cos(a), sin(a)); // back to x, y</pre>
+<pre class="code">${decl('TAU')}
+
+${RADREP_DECL}</pre>
 <ol><li>Slice size: a full turn divided by N.</li><li>Get the angle (polar).</li><li><code>mod</code> = fract for angles: every slice gets angles from −s/2 to +s/2, centred on 0 (pointing right).</li><li>Rebuild the point from radius + new angle. Now every pixel thinks it's in the slice on the right.</li></ol>
 <p>Below: brightness = angle within the slice. Every slice is a copy of the one on the right.</p>`,
           controls: [{ name: 'n', label: 'N', min: 1, max: 12, step: 1, value: 5 }],
           shader: (v) => S('vec2 p = uv - 0.5;\nfloat s = TAU / uN;\nfloat a = atan(p.y, p.x);\na = mod(a + s * 0.5, s) - s * 0.5;\ncol = vec3(a / s + 0.5);\ncol = mix(col, vec3(1.0, 0.3, 0.3), 1.0 - smoothstep(0.004, 0.008, abs(p.y)) * step(0.0, p.x));', { uN: v.n }),
-          code: (v) => `float s = TAU / ${f(v.n)}; // = ${f((2 * Math.PI) / v.n, 3)} rad = ${n(360 / v.n, 1)}°\na = mod(a + s * 0.5, s) - s * 0.5;\ncol = vec3(a / s + 0.5); // red line: angle 0, the slice we "draw in"`,
+          code: (v) => frag(`// measure from the centre
+vec2 p = uv - 0.5;
+// one slice = ${f((2 * Math.PI) / v.n, 3)} rad = ${n(360 / v.n, 1)}°
+float s = TAU / ${f(v.n)};
+// this pixel's angle
+float a = atan(p.y, p.x);
+// angle inside its own slice: −s/2 .. +s/2
+a = mod(a + s * 0.5, s) - s * 0.5;
+// brightness = angle within the slice (0 in the red line's slice centre → 0.5)
+col = vec3(a / s + 0.5);`, decl('TAU')),
         },
         {
           title: 'Draw anything in the slice',
           body: `<p>After radRep, draw your shape <b>pointing right</b> (along +x). It appears N times.</p>
 <p>A thin box pointing outward becomes petals, sun rays, clock ticks or gear teeth:</p>
-<pre class="code">p = radRep(p, N);
-float d = sdBox(p - vec2(0.25, 0.0), vec2(len, 0.03));</pre>`,
+<pre class="code">${frag(`// how many petals
+float N = 12.0;
+// half the length of one petal
+float len = 0.08;
+// measure from the centre, then fold every slice onto the right one
+vec2 p = radRep(uv - 0.5, N);
+// distance to one thin box, 0.25 out along +x
+float d = sdBox(p - vec2(0.25, 0.0), vec2(len, 0.03));
+// white inside the box (d < 0)
+col = vec3(step(d, 0.0));`, `${decl('TAU', 'sdBox')}\n\n${RADREP_DECL}`)}</pre>`,
           controls: [
             { name: 'n', label: 'N', min: 2, max: 24, step: 1, value: 12 },
             { name: 'l', label: 'petal length', min: 0.02, max: 0.2, step: 0.01, value: 0.08 },
           ],
           shader: (v) => S('vec2 p = radRep(uv - 0.5, uN);\nfloat d = sdBox(p - vec2(0.3, 0.0), vec2(uL, 0.025)) - 0.01;\nd = min(d, length(uv - 0.5) - 0.12);\ncol = vec3(0.1, 0.11, 0.16);\ncol = mix(col, vec3(1.0, 0.72, 0.3), 1.0 - smoothstep(-0.004, 0.004, d));', { uN: v.n, uL: v.l }),
-          code: (v) => `vec2 p = radRep(uv - 0.5, ${f(v.n)});\nfloat d = sdBox(p - vec2(0.3, 0.0), vec2(${f(v.l, 2)}, 0.025)) - 0.01;\nd = min(d, length(uv - 0.5) - 0.12); // + a centre disc (union!)`,
+          code: (v) => frag(`// fold all ${v.n} slices onto the one pointing right
+vec2 p = radRep(uv - 0.5, ${f(v.n)});
+// one thin box 0.3 out along +x (− 0.01 rounds its corners)
+float d = sdBox(p - vec2(0.3, 0.0), vec2(${f(v.l, 2)}, 0.025)) - 0.01;
+// + a disc in the centre: min of two distances = both shapes (union)
+d = min(d, length(uv - 0.5) - 0.12);
+// dark background
+col = vec3(0.1, 0.11, 0.16);
+// orange inside the shapes, with a soft edge
+col = mix(col, vec3(1.0, 0.72, 0.3), 1.0 - smoothstep(-0.004, 0.004, d));`, `${decl('TAU', 'sdBox')}\n\n${RADREP_DECL}`),
           quiz: { q: 'You draw a dot at (0.0, 0.3) instead of (0.3, 0.0) after radRep. With N = 6, what happens?', options: ['The dots are cut off — (0, 0.3) is outside the slice', 'Same result', 'You get 12 dots'], answer: 0, explain: 'Each slice only covers ±30° around "right". A point straight up is outside it, so the dot gets chopped by the slice borders. Always draw along +x.' },
         },
         {
           title: 'Which slice am I in?',
           body: `<p>Just like <code>floor</code> gave tile ids, we can number the slices:</p>
-<pre class="code">float id = mod(floor((a + s * 0.5) / s), N); // 0 … N−1</pre>
+<pre class="code">${frag(`// how many slices
+float N = 8.0;
+// angle of one slice
+float s = TAU / N;
+// measure from the centre
+vec2 p = uv - 0.5;
+// this pixel's angle
+float a = atan(p.y, p.x);
+// slice number 0 … N − 1 (mod joins the two halves of the left slice)
+float id = mod(floor((a + s * 0.5) / s), N);
+// a different hue per slice
+col = hsv2rgb(vec3(id / N, 0.7, 1.0));`, decl('TAU', 'hsv2rgb'))}</pre>
 <p>(The <code>mod</code> glues the two halves of the left slice together: atan jumps from +π to −π there.) Feed the id into a hash or a palette and every copy can look different.</p>`,
           controls: [{ name: 'n', label: 'N', min: 2, max: 16, step: 1, value: 8 }],
           shader: (v) => S('vec2 p = uv - 0.5;\nfloat s = TAU / uN;\nfloat a = atan(p.y, p.x);\nfloat id = mod(floor((a + s * 0.5) / s), uN);\nvec2 q = radRep(p, uN);\nfloat d = length(q - vec2(0.3, 0.0)) - 0.07;\ncol = hsv2rgb(vec3(hash(vec2(id, 1.0)), 0.5, 0.35));\ncol = mix(col, hsv2rgb(vec3(id / uN, 0.7, 1.0)), 1.0 - smoothstep(-0.004, 0.004, d));', { uN: v.n }),
-          code: (v) => `float s = TAU / ${f(v.n)};\nfloat id = mod(floor((a + s * 0.5) / s), ${f(v.n)}); // 0 … ${v.n - 1}, 0 = the slice on the right\ncol = hsv2rgb(vec3(id / ${f(v.n)}, 0.7, 1.0));`,
+          code: (v) => frag(`// measure from the centre
+vec2 p = uv - 0.5;
+// angle of one slice
+float s = TAU / ${f(v.n)};
+// this pixel's angle
+float a = atan(p.y, p.x);
+// slice number 0 … ${v.n - 1} (0 = the slice on the right)
+float id = mod(floor((a + s * 0.5) / s), ${f(v.n)});
+// a different hue per slice
+col = hsv2rgb(vec3(id / ${f(v.n)}, 0.7, 1.0));`, decl('TAU', 'hsv2rgb')),
         },
       ],
       games: [
@@ -951,8 +1243,12 @@ float d = sdBox(p - vec2(0.25, 0.0), vec2(len, 0.03));</pre>`,
         {
           title: 'abs folds space',
           body: `<p>Centre the coordinates, then take <code>abs</code> of x:</p>
-<pre class="code">vec2 p = uv - 0.5;
-p.x = abs(p.x);</pre>
+<pre class="code">${frag(`// measure from the centre: x runs −0.5 (left) .. 0.5 (right)
+vec2 p = uv - 0.5;
+// fold: −0.3 becomes 0.3, so the left half copies the right
+p.x = abs(p.x);
+// back to 0..1 and read the picture there
+col = texture2D(uTex, p + 0.5).rgb;`, uniform('sampler2D', 'uTex', 'the picture to fold (a texture set by the app)'))}</pre>
 <p>A pixel on the left at x = −0.3 now gets 0.3 — the same value as its mirror twin on the right. So the left half becomes a <b>mirror copy</b> of the right half.</p>
 <div class="analogy">📄 Fold a sheet of paper with wet paint on one side: the paint prints onto the other half. abs is the fold.</div>`,
           shaders: [
@@ -970,14 +1266,24 @@ p.x = abs(p.x);</pre>
             { spec: (v) => S('vec2 p = uv - 0.5;\np.y = abs(p.y + uO) - uO;\ncol = texture2D(uTex, p + 0.5).rgb;', { uO: v.o }, { textures: TEX('letterF', 'clamp') }), label: 'abs on y' },
             { spec: (v) => S('vec2 p = uv - 0.5;\np = abs(p + uO) - uO;\ncol = texture2D(uTex, p + 0.5).rgb;', { uO: v.o }, { textures: TEX('letterF', 'clamp') }), label: 'abs on both' },
           ],
-          code: (v) => `vec2 p = uv - 0.5;\np = abs(p${v.o ? ` + ${f(v.o, 2)}) - ${f(v.o, 2)}` : ')'}; // ${v.o ? 'fold line moved to −' + n(v.o) : 'fold lines through the centre'}\ncol = texture2D(uTex, p + 0.5).rgb;`,
+          code: (v) => frag(`// measure from the centre
+vec2 p = uv - 0.5;
+// fold x and y: ${v.o ? 'fold lines moved to −' + n(v.o) : 'fold lines through the centre'}
+p = abs(p${v.o ? ` + ${f(v.o, 2)}) - ${f(v.o, 2)}` : ')'};
+// back to 0..1 and read the picture there
+col = texture2D(uTex, p + 0.5).rgb;`, uniform('sampler2D', 'uTex', 'the picture to fold (a texture set by the app)')),
           after: '<p class="small dim">Moving the fold: <code>abs(p + k) - k</code> mirrors around −k instead of 0.</p>',
         },
         {
           title: 'Mirrored tiling (no seams)',
           body: `<p>Plain <code>fract</code> tiling jumps from 1 back to 0 at every border — a visible <b>seam</b> if the edges of your tile don't match.</p>
 <p>Fix: mirror every other tile. This "ping-pong" goes 0 → 1 → 0 → 1:</p>
-<pre class="code">float tri = abs(fract(x * 0.5) * 2.0 - 1.0);  // triangle wave</pre>
+<pre class="code">${frag(`// x runs 0 → 3 across the image: 3 tiles
+float x = uv.x * 3.0;
+// triangle wave: 0 → 1 over one tile, then 1 → 0 over the next
+float tri = abs(fract(x * 0.5) * 2.0 - 1.0);
+// show it
+col = vec3(tri);`)}</pre>
 <p>Or simply <code>1.0 - abs(fract(x) * 2.0 - 1.0)</code>-style variants. Compare the two graphs, then the textures.</p>`,
           controls: [{ name: 'n', label: 'tiles', min: 1, max: 5, step: 1, value: 3 }],
           graph: {
@@ -996,13 +1302,39 @@ p.x = abs(p.x);</pre>
         {
           title: 'Kaleidoscope',
           body: `<p>Combine radial repetition with a mirror. After splitting the angle into slices, <code>abs</code> folds each slice in half:</p>
-<pre class="code">float s = TAU / N;
-a = abs(mod(a + s * 0.5, s) - s * 0.5); // mirror inside the slice
-p = r * vec2(cos(a), sin(a));</pre>
+<pre class="code">${frag(`// how many slices
+float N = 6.0;
+// measure from the centre
+vec2 p = uv - 0.5;
+// distance from the centre
+float r = length(p);
+// angle around the centre
+float a = atan(p.y, p.x);
+// angle of one slice
+float s = TAU / N;
+// angle inside the slice (−s/2..s/2), then abs mirrors it (0..s/2)
+a = abs(mod(a + s * 0.5, s) - s * 0.5);
+// back to x, y: same distance, folded angle
+p = r * vec2(cos(a), sin(a));
+// read the picture at the folded position
+col = texture2D(uTex, p + 0.5).rgb;`, `${decl('TAU')}\n${uniform('sampler2D', 'uTex', 'the picture to fold (a texture set by the app)')}`)}</pre>
 <p>Now neighbouring slices are mirror images, so the edges always match — that's what a real kaleidoscope's mirrors do.</p>`,
           controls: [{ name: 'n', label: 'slices N', min: 2, max: 16, step: 1, value: 6 }],
           shader: (v) => S('vec2 p = uv - 0.5;\nfloat s = TAU / uN;\nfloat a = atan(p.y, p.x) + uTime * 0.1;\na = abs(mod(a + s * 0.5, s) - s * 0.5);\np = length(p) * vec2(cos(a), sin(a));\ncol = texture2D(uTex, p * 1.3 + vec2(0.2, 0.5)).rgb;', { uN: v.n }, { textures: TEX('photo', 'mirror') }),
-          code: (v) => `float s = TAU / ${f(v.n)};\na = abs(mod(a + s * 0.5, s) - s * 0.5);\np = r * vec2(cos(a), sin(a));\ncol = texture2D(uTex, p * 1.3 + vec2(0.2, 0.5)).rgb;`,
+          code: (v) => frag(`// measure from the centre
+vec2 p = uv - 0.5;
+// distance from the centre
+float r = length(p);
+// angle, slowly turning over time
+float a = atan(p.y, p.x) + uTime * 0.1;
+// angle of one slice (${v.n} slices)
+float s = TAU / ${f(v.n)};
+// angle inside the slice, mirrored by abs
+a = abs(mod(a + s * 0.5, s) - s * 0.5);
+// back to x, y with the folded angle
+p = r * vec2(cos(a), sin(a));
+// read the photo there (scaled and moved to an interesting spot)
+col = texture2D(uTex, p * 1.3 + vec2(0.2, 0.5)).rgb;`, `${decl('TAU')}\n${uniform('float', 'uTime', 'seconds since start (sent by the app)')}\n${uniform('sampler2D', 'uTex', 'the photo (a texture set by the app)')}`),
           quiz: { q: 'What\'s the difference from plain radRep?', options: ['The abs() mirrors each slice, so neighbours are mirror images', 'Nothing', 'It has twice as many slices but no mirroring'], answer: 0, explain: 'radRep copies slices (rotational symmetry). The extra abs adds a mirror inside each slice (mirror symmetry) → kaleidoscope.' },
         },
       ],
