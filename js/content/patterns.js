@@ -1,5 +1,24 @@
 // Topic — Patterns & repetition: fract tiling, floor cell ids, checkers, bricks, polar coords, radial repeat, mirroring.
-import { tf, q, distinct, BW, GRAY3, f, n, G } from './_kit.js';
+import { tf, q, distinct, BW, GRAY3, f, n, G, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
+
+// ---------------------------------------------------------------- display snippets
+/** A complete, commented fragment snippet: app inputs, optional globals (uniforms, helpers), main() body. */
+const frag = (body, globals = '') => `${FRAG_TOP}\n${globals ? globals + '\n' : ''}\n${MAIN_START}\n${body}\n${MAIN_END}`;
+/** The topic's radRep helper, written out with comments (display only). */
+const RADREP_DECL = `// fold every pie slice onto the one pointing right (+x):
+// p = point measured from the centre, n = number of slices
+vec2 radRep(vec2 p, float n) {
+  // angle covered by one slice (a full turn / n)
+  float s = TAU / n;
+  // this point's angle around the centre (−π..π)
+  float a = atan(p.y, p.x);
+  // angle inside its own slice: −s/2 .. +s/2, 0 = slice middle
+  a = mod(a + s * 0.5, s) - s * 0.5;
+  // same distance from the centre, at the folded angle
+  return length(p) * vec2(cos(a), sin(a));
+}`;
+/** A display-only "pick a value" line for symbolic constants such as N. */
+const cnst = (name, val, what) => `// ${what}\nfloat ${name} = ${val};`;
 
 // ---------------------------------------------------------------- shared GLSL helpers
 const D = `
@@ -74,13 +93,22 @@ export default {
 <p><b>Tile</b>: <code>vec2 g = fract(uv * N);</code> → N×N tiles, each with its own 0..1 coords.</p>
 <p><b>Cell id</b>: <code>vec2 id = floor(uv * N);</code> → (0,0) bottom-left … (N−1, N−1). <code>uv * N = id + g</code>.</p>
 <p><b>Random per tile</b>: <code>hash(id)</code> — same id, same number.</p>
-<pre class="code">float stripes = mod(floor(uv.x * N), 2.0);
+<pre class="code">${frag(`// how many tiles per side
+float N = 4.0;
+// stripes: column number → odd 1, even 0
+float stripes = mod(floor(uv.x * N), 2.0);
+// checker: column + row → odd 1, even 0
 float checker = mod(floor(uv.x * N) + floor(uv.y * N), 2.0);
-float diag    = step(0.5, fract((uv.x + uv.y) * N));
-// bricks: shift odd rows by half a brick
+// diagonal stripes: uv.x + uv.y is the same along each ↘ diagonal
+float diag = step(0.5, fract((uv.x + uv.y) * N));
+// bricks: 4 bricks across, 8 rows (a brick is 1×1 in p)
 vec2 p = uv * vec2(4.0, 8.0);
+// shift every odd row by half a brick
 p.x += 0.5 * mod(floor(p.y), 2.0);
-vec2 g = fract(p);</pre>
+// position inside the brick, 0..1 (draw the brick with this)
+vec2 g = fract(p);
+// show one of them, e.g. the checker
+col = vec3(checker);`)}</pre>
 <p><b>Polar</b>: <code>p = uv - 0.5; r = length(p); a = atan(p.y, p.x);</code> (a: −π..π, 0 = right, counter-clockwise). Rays: <code>fract(a / TAU * N)</code>.</p>
 <p><b>Radial repeat</b>: <code>s = TAU / N; a = mod(a + s/2, s) - s/2; p = r * vec2(cos(a), sin(a));</code></p>
 <p><b>Mirror</b>: <code>p = abs(p)</code> folds space. Mirrored tiling: <code>abs(fract(x) - 0.5) * 2.0</code>.</p>
@@ -99,45 +127,66 @@ vec2 g = fract(p);</pre>
           controls: [{ name: 'n', label: 'N', min: 1, max: 6, step: 1, value: 3 }],
           shader: (v) => S('col = vec3(uv.x * uN);', { uN: v.n }),
           graph: { fns: (v) => [{ f: (x) => x * v.n, label: 'uv.x * N' }], opts: (v) => ({ xmin: 0, xmax: 1, ymin: -0.2, ymax: Math.max(1.2, v.n + 0.2) }) },
-          code: (v) => `col = vec3(uv.x * ${f(v.n)}); // goes 0 → ${v.n}, but colour clamps at 1`,
+          code: (v) => frag(`// brightness = uv.x × ${v.n}: goes 0 → ${v.n} across the image,
+// but a colour can't be brighter than 1, so most of it is plain white
+col = vec3(uv.x * ${f(v.n)});`),
         },
         {
           title: 'fract: keep what\'s after the dot',
           body: `<p><code>fract(x)</code> throws away the whole-number part and keeps the rest:</p>
-<pre class="code">fract(0.3) = 0.3
-fract(1.3) = 0.3
+<pre class="math">fract(0.3)  = 0.3
+fract(1.3)  = 0.3
 fract(2.75) = 0.75</pre>
 <p>So <code>fract(uv.x * N)</code> climbs 0 → 1, <b>jumps back to 0</b>, climbs again… N times. A sawtooth.</p>`,
           controls: [{ name: 'n', label: 'N', min: 1, max: 8, step: 1, value: 3 }],
           graph: { fns: (v) => [{ f: (x) => fr(x * v.n), label: 'fract(uv.x * N)' }], opts: { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.1 } },
           shader: (v) => S('col = vec3(fract(uv.x * uN));', { uN: v.n }),
-          code: (v) => `col = vec3(fract(uv.x * ${f(v.n)})); // ${v.n} ramps`,
+          code: (v) => frag(`// uv.x × ${v.n} runs 0 → ${v.n}; fract keeps only what's after the dot,
+// so the brightness climbs 0 → 1 and restarts: ${v.n} ramps
+col = vec3(fract(uv.x * ${f(v.n)}));`),
           quiz: { q: 'fract(3.7) = ?', options: ['3', '0.7', '0.3'], answer: 1, explain: 'Drop the whole part (3), keep 0.7.' },
         },
         {
           title: 'In 2D: each tile gets its own uv',
           body: `<p>Do it on both axes at once:</p>
-<pre class="code">vec2 g = fract(uv * N);
-col = vec3(g, 0.0);</pre>
+<pre class="code">${frag(`// how many tiles per side
+float N = 3.0;
+// this pixel's position inside its own tile (0..1 on x and y)
+vec2 g = fract(uv * N);
+// red = g.x, green = g.y: each tile shows the full uv square
+col = vec3(g, 0.0);`)}</pre>
 <p>Remember <code>col = vec3(uv, 0.0)</code> draws black → red → green → yellow. Now you get <b>N×N mini copies</b> of that square. Inside every tile, <code>g</code> goes 0..1 exactly like uv did.</p>
 <div class="note">Key idea: <code>g</code> is a "local uv" for the tile. Anything you can draw with uv, you can draw with g — and it repeats.</div>`,
           controls: [{ name: 'n', label: 'N', min: 1, max: 8, step: 1, value: 3 }],
           shader: (v) => S('vec2 g = fract(uv * uN);\ncol = vec3(g, 0.0);', { uN: v.n }),
-          code: (v) => `vec2 g = fract(uv * ${f(v.n)});\ncol = vec3(g, 0.0);`,
+          code: (v) => frag(`// ${v.n}×${v.n} tiles: g = position inside this pixel's tile (0..1)
+vec2 g = fract(uv * ${f(v.n)});
+// red = g.x, green = g.y: a mini copy of the uv square per tile
+col = vec3(g, 0.0);`),
         },
         {
           title: 'Draw once, get many',
           body: `<p>Draw a circle in the middle of the <b>local</b> uv (0.5, 0.5) — you get one per tile:</p>
-<pre class="code">vec2 g = fract(uv * N);
+<pre class="code">${frag(`// how many tiles per side
+float N = 4.0;
+// circle radius, in tile units (0.5 = touches the tile edges)
+float r = 0.3;
+// position inside this pixel's tile (0..1)
+vec2 g = fract(uv * N);
+// distance from the middle of the tile
 float d = length(g - 0.5);
-if (d < r) col = vec3(1.0);</pre>
+// close enough to the middle → white
+if (d < r) col = vec3(1.0);`)}</pre>
 <div class="analogy">🧱 <b>Analogy:</b> a rubber stamp. You carve one design (the tile), then stamp it across the whole wall. fract is the stamping.</div>`,
           controls: [
             { name: 'n', label: 'N (tiles per side)', min: 1, max: 10, step: 1, value: 4 },
             { name: 'r', label: 'r (in tile units)', min: 0.05, max: 0.7, step: 0.01, value: 0.3 },
           ],
           shader: (v) => S('vec2 g = fract(uv * uN);\ncol = vec3(0.1, 0.11, 0.16);\nif (length(g - 0.5) < uR) col = vec3(1.0, 0.72, 0.3);', { uN: v.n, uR: v.r }),
-          code: (v) => `vec2 g = fract(uv * ${f(v.n)});\nif (length(g - 0.5) < ${f(v.r, 2)}) col = orange;${v.r > 0.5 ? '\n// r > 0.5: the circle is cut off at the tile border!' : ''}`,
+          code: (v) => frag(`// position inside this pixel's tile (${v.n}×${v.n} tiles)
+vec2 g = fract(uv * ${f(v.n)});
+// within ${f(v.r, 2)} of the tile's middle → orange${v.r > 0.5 ? '\n// (r > 0.5: the circle is cut off at the tile border!)' : ''}
+if (length(g - 0.5) < ${f(v.r, 2)}) col = vec3(1.0, 0.72, 0.3);`),
           after: '<div class="tip">💡 Unity Shader Graph: <b>Tiling And Offset</b> node = <code>uv * tiling + offset</code>, then <b>Fraction</b>. Unreal: multiply TexCoord, then <b>Frac</b>.</div>',
           quiz: { q: 'Why is r measured in "tile units"?', options: ['Because the circle is drawn using g, which goes 0..1 inside each tile', 'Because uv is always 0..1', 'It isn\'t, r is in pixels'], answer: 0, explain: 'g is the local uv. r = 0.5 touches the tile edges no matter how many tiles there are.' },
         },
@@ -150,7 +199,10 @@ if (d < r) col = vec3(1.0);</pre>
             { name: 'ny', label: 'tiles in y', min: 1, max: 8, step: 1, value: 2 },
           ],
           shader: (v) => S('vec2 g = fract(uv * vec2(uNx, uNy));\ncol = vec3(g, 0.0) * 0.5;\nif (length(g - 0.5) < 0.3) col = vec3(1.0, 0.72, 0.3);', { uNx: v.nx, uNy: v.ny }),
-          code: (v) => `vec2 g = fract(uv * vec2(${f(v.nx)}, ${f(v.ny)}));\nif (length(g - 0.5) < 0.3) col = orange;`,
+          code: (v) => frag(`// ${v.nx} tiles across, ${v.ny} up: g = position inside the tile
+vec2 g = fract(uv * vec2(${f(v.nx)}, ${f(v.ny)}));
+// a circle in g space: squashed on screen when tiles aren't square
+if (length(g - 0.5) < 0.3) col = vec3(1.0, 0.72, 0.3);`),
           quiz: { q: 'With uv * vec2(4.0, 2.0), the tiles are…', options: ['Wider than they are tall', 'Taller than they are wide', 'Square'], answer: 1, explain: '4 tiles across → each is 0.25 wide. 2 tiles up → each is 0.5 tall. So they are tall.' },
         },
       ],
@@ -255,12 +307,15 @@ if (d < r) col = vec3(1.0);</pre>
         {
           title: 'floor: which tile am I in?',
           body: `<p><code>fract</code> told us <i>where inside</i> a tile we are. Its partner <code>floor</code> tells us <b>which tile</b>:</p>
-<pre class="code">floor(2.6) = 2.0   // round DOWN to a whole number</pre>
+<pre class="math">floor(2.6) = 2.0     (round DOWN to a whole number)</pre>
 <p><code>floor(uv.x * N)</code> gives 0 for the first tile, 1 for the next, … up to N − 1. Divide by N − 1 to see it as brightness: a staircase.</p>`,
           controls: [{ name: 'n', label: 'N', min: 2, max: 8, step: 1, value: 4 }],
           graph: { fns: (v) => [{ f: (x) => Math.min(Math.floor(x * v.n), v.n - 1), label: 'floor(uv.x * N)' }], opts: (v) => ({ xmin: 0, xmax: 1, ymin: -0.3, ymax: v.n }) },
           shader: (v) => S('col = vec3(floor(uv.x * uN) / (uN - 1.0));', { uN: v.n }),
-          code: (v) => `float id = floor(uv.x * ${f(v.n)}); // 0, 1, … ${v.n - 1}\ncol = vec3(id / ${f(v.n - 1)});`,
+          code: (v) => frag(`// which column this pixel is in: 0, 1, … ${v.n - 1}
+float id = floor(uv.x * ${f(v.n)});
+// divide by the last id so it fits 0..1 as brightness: a staircase
+col = vec3(id / ${f(v.n - 1)});`),
         },
         {
           title: 'id + fract = the full address',
@@ -272,23 +327,36 @@ if (d < r) col = vec3(1.0);</pre>
             { name: 'px', label: 'probe uv.x', min: 0, max: 0.99, step: 0.01, value: 0.65 },
           ],
           shader: (v) => S('float x = uv.x * uN;\ncol = vec3(0.15 + 0.6 * floor(x) / uN, 0.2, 0.15 + 0.6 * fract(x));\ncol += 0.5 * tileLines(uv, vec2(uN, 1.0));\ncol = mix(col, vec3(1.0), 1.0 - smoothstep(0.003, 0.006, abs(uv.x - uP)));', { uN: v.n, uP: v.px }),
-          code: (v) => { const x = r2(v.px * v.n); return `// uv.x = ${f(v.px, 2)}\nuv.x * ${f(v.n)} = ${f(x, 2)}\nfloor(${f(x, 2)}) = ${f(Math.floor(x))}   // tile id\nfract(${f(x, 2)}) = ${f(r2(fr(x)), 2)}   // position inside the tile`; },
+          mathLabel: '✏️ Worked numbers',
+          math: (v) => { const x = r2(v.px * v.n); return `uv.x = ${n(v.px)}\nuv.x × ${v.n} = ${n(x)}\nfloor(${n(x)}) = ${Math.floor(x)}      ← tile id (which tile)\nfract(${n(x)}) = ${n(r2(fr(x)))}   ← position inside the tile`; },
         },
         {
           title: '2D ids',
           body: `<p>With a <code>vec2</code>, every tile gets a 2D id:</p>
-<pre class="code">vec2 id = floor(uv * N);
-col = vec3(id / (N - 1.0), 0.0);</pre>
+<pre class="code">${frag(`// how many tiles per side
+float N = 4.0;
+// which tile: (column, row), from (0, 0) to (N − 1, N − 1)
+vec2 id = floor(uv * N);
+// red = column, green = row, both squeezed into 0..1
+col = vec3(id / (N - 1.0), 0.0);`)}</pre>
 <p>Bottom-left tile is (0, 0). Going right increases id.x (more red), going up increases id.y (more green). Each tile is one flat colour: every pixel inside it gets the <b>same</b> id.</p>`,
           controls: [{ name: 'n', label: 'N', min: 2, max: 8, step: 1, value: 4 }],
           shader: (v) => S('vec2 id = floor(uv * uN);\ncol = vec3(id / (uN - 1.0), 0.0);\ncol += 0.3 * tileLines(uv, vec2(uN));', { uN: v.n }),
-          code: (v) => `vec2 id = floor(uv * ${f(v.n)}); // (0,0) … (${v.n - 1},${v.n - 1})\ncol = vec3(id / ${f(v.n - 1)}, 0.0);`,
+          code: (v) => frag(`// which tile: (0,0) bottom-left … (${v.n - 1},${v.n - 1}) top-right
+vec2 id = floor(uv * ${f(v.n)});
+// red = column, green = row, squeezed into 0..1
+col = vec3(id / ${f(v.n - 1)}, 0.0);`),
           quiz: { q: 'With N = 4, what is the id of the top-right tile?', options: ['(4, 4)', '(3, 3)', '(1, 1)'], answer: 1, explain: 'ids start at 0, so with 4 tiles they go 0, 1, 2, 3. Top-right = (3, 3).' },
         },
         {
           title: 'A random value per tile',
           body: `<p>Feed the id into a <b>hash</b>: a function that turns any input into a random-looking number 0..1.</p>
-<pre class="code">float rnd = hash(id);</pre>
+<pre class="code">${frag(`// which tile this pixel is in (6×6 tiles)
+vec2 id = floor(uv * 6.0);
+// a random-looking 0..1, the same for every pixel of the tile
+float rnd = hash(id);
+// show it as grey
+col = vec3(rnd);`, decl('hash'))}</pre>
 <p>The important part: <b>same input → same output</b>. All pixels in a tile share the id, so they all get the same random value → each tile is one flat random grey.</p>
 <div class="analogy">🎲 Like giving every apartment number a fixed "random" paint colour from a lookup table. Apartment 23 is always teal, no matter who asks.</div>`,
           controls: [
@@ -296,25 +364,47 @@ col = vec3(id / (N - 1.0), 0.0);</pre>
             { name: 's', label: 'seed (added to id)', min: 0, max: 10, step: 1, value: 0 },
           ],
           shader: (v) => S('vec2 id = floor(uv * uN);\ncol = vec3(hash(id + uS));', { uN: v.n, uS: v.s }),
-          code: (v) => `vec2 id = floor(uv * ${f(v.n)});\ncol = vec3(hash(id + ${f(v.s)})); // new seed → new random layout`,
+          code: (v) => frag(`// which tile this pixel is in (${v.n}×${v.n} tiles)
+vec2 id = floor(uv * ${f(v.n)});
+// one random grey per tile; adding a seed (${v.s}) gives a new random layout
+col = vec3(hash(id + ${f(v.s)}));`, decl('hash')),
           after: '<div class="tip">Try hash(uv) instead of hash(id) in your head: every <i>pixel</i> would get its own value → TV static. Using the id is what makes it per-tile.</div>',
         },
         {
           title: 'Use the id to vary each tile',
           body: `<p>Now combine both: <b>g</b> (local uv) draws the shape, <b>id</b> decides how this particular copy looks.</p>
-<pre class="code">vec2 id = floor(uv * N);
-vec2 g  = fract(uv * N);
+<pre class="code">${frag(`// how many tiles per side
+float N = 5.0;
+// which tile (decides how this copy looks)
+vec2 id = floor(uv * N);
+// where inside the tile (draws the shape)
+vec2 g = fract(uv * N);
+// one random number per tile
 float rnd = hash(id);
-float r = 0.1 + 0.3 * rnd;                  // random size
-vec3 c = hsv2rgb(vec3(rnd, 0.6, 1.0));      // random colour
-if (length(g - 0.5) < r) col = c;</pre>
+// random size: 0.1 .. 0.4
+float r = 0.1 + 0.3 * rnd;
+// random colour: rnd picks the hue
+vec3 c = hsv2rgb(vec3(rnd, 0.6, 1.0));
+// draw the circle in that colour
+if (length(g - 0.5) < r) col = c;`, decl('hash', 'hsv2rgb'))}</pre>
 <p>That's the recipe for star fields, random floor tiles, sprinkled decals…</p>`,
           controls: [
             { name: 'n', label: 'N', min: 2, max: 12, step: 1, value: 5 },
             { name: 'v', label: 'size variation', min: 0, max: 0.35, step: 0.01, value: 0.3 },
           ],
           shader: (v) => S('vec2 id = floor(uv * uN);\nvec2 g = fract(uv * uN);\nfloat rnd = hash(id);\nfloat r = 0.4 - uV + uV * rnd;\ncol = vec3(0.08, 0.09, 0.13);\nif (length(g - 0.5) < r) col = hsv2rgb(vec3(rnd, 0.6, 1.0));', { uN: v.n, uV: v.v }),
-          code: (v) => `float r = ${f(0.4 - v.v, 2)} + ${f(v.v, 2)} * hash(id);`,
+          code: (v) => frag(`// which tile this pixel is in (${v.n}×${v.n} tiles)
+vec2 id = floor(uv * ${f(v.n)});
+// where inside that tile (0..1)
+vec2 g = fract(uv * ${f(v.n)});
+// one random number per tile
+float rnd = hash(id);
+// random radius: ${f(0.4 - v.v, 2)} .. 0.4 (the slider sets the spread)
+float r = ${f(0.4 - v.v, 2)} + ${f(v.v, 2)} * rnd;
+// dark background
+col = vec3(0.08, 0.09, 0.13);
+// the dot, coloured by the same random number
+if (length(g - 0.5) < r) col = hsv2rgb(vec3(rnd, 0.6, 1.0));`, decl('hash', 'hsv2rgb')),
         },
       ],
       games: [

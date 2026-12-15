@@ -1,6 +1,6 @@
 // Topic 4 — GLSL language basics: types, constructors, swizzles, component-wise maths,
 // built-in function signatures and the GLSL ↔ HLSL ↔ node-graph dictionary.
-import { tf, q, distinct, G, f, n, nv, h } from './_kit.js';
+import { tf, q, distinct, G, f, n, nv, h, FRAG_TOP, MAIN_START, MAIN_END, uniform } from './_kit.js';
 
 // ---------------------------------------------------------------- helpers
 // Variables assumed to exist in "does it compile?" style questions.
@@ -190,11 +190,20 @@ export default {
   blurb: 'Types, constructors, swizzles, vector maths, built-ins — and their HLSL/node names.',
   cheatsheet: `
 <p><b>Types</b>: <code>float</code> (1.0), <code>int</code> (1), <code>bool</code>, <code>vec2/3/4</code>, <code>mat2/3/4</code>, <code>sampler2D</code>. In GLSL ES 1.00 <b>int never auto-converts to float</b>: write <code>2.0</code>, not <code>2</code>.</p>
-<pre class="code">vec3(0.5)          // (0.5, 0.5, 0.5)
-vec3(uv, 0.0)      // 2 + 1 = 3 components
-vec4(col, 1.0)     // 3 + 1 = 4
-c.rgb  c.xy  c.zyx  c.xxx   // swizzles (same set only)
-col.rg = uv;               // write to some slots</pre>
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// one value fills every slot: (0.5, 0.5, 0.5)
+vec3 grey = vec3(0.5);
+// pour in pieces: 2 slots (uv) + 1 = 3
+vec3 p = vec3(uv, 0.0);
+// colour + alpha: 3 + 1 = 4 slots
+vec4 c = vec4(grey, 1.0);
+// swizzle = pick slots by name (xyzw OR rgba, never mixed)
+vec3 rev = c.bgr;
+// write into some slots only: red = uv.x, green = uv.y
+col.rg = uv;
+${MAIN_END}</pre>
 <p><b>Maths is per component</b>: <code>a * b</code> multiplies slot by slot (NOT a dot product). <code>vec * float</code> scales all.</p>
 <p><b>Built-ins</b>: <code>genType</code> = float or vecN, same in → same out. <code>length, distance, dot</code> → float. <code>texture2D</code> → vec4. Argument order: <code>step(edge, x)</code>, <code>mix(a, b, t)</code>, <code>clamp(x, lo, hi)</code>, <code>smoothstep(e0, e1, x)</code>.</p>
 <p><b>HLSL</b>: vec3→float3, mix→lerp, fract→frac, clamp01→saturate, texture2D→tex.Sample / tex2D, atan(y,x)→atan2, dFdx→ddx, M*v→mul(M,v).</p>`,
@@ -208,12 +217,18 @@ col.rg = uv;               // write to some slots</pre>
         {
           title: 'Every value has a type',
           body: `<p>In GLSL every variable has a <b>type</b> that says what kind of value it holds. You must say it when you create the variable:</p>
-<pre class="code">float k = 0.5;          // one decimal number
-int   n = 3;            // one whole number
-bool  on = true;        // true or false
-vec2  p = vec2(0.2, 0.7);       // 2 floats
-vec3  c = vec3(1.0, 0.5, 0.0);  // 3 floats
-vec4  t = vec4(c, 1.0);         // 4 floats</pre>
+<pre class="code">// float: one decimal number (always write the dot)
+float k = 0.5;
+// int: one whole number (no dot)
+int n = 3;
+// bool: true or false
+bool on = true;
+// vec2: 2 floats, e.g. a position
+vec2 p = vec2(0.2, 0.7);
+// vec3: 3 floats, e.g. an RGB colour (orange)
+vec3 c = vec3(1.0, 0.5, 0.0);
+// vec4: 4 floats, here the colour c plus alpha 1.0
+vec4 t = vec4(c, 1.0);</pre>
 <div class="analogy">📦 <b>Analogy:</b> a type is the shape of a box. A <code>float</code> box holds one number; a <code>vec3</code> is a tray with 3 cups. You can't pour a 3-cup tray into a 1-cup box.</div>`,
         },
         {
@@ -221,9 +236,16 @@ vec4  t = vec4(c, 1.0);         // 4 floats</pre>
           body: `<p>This is the #1 beginner error. In GLSL (WebGL 1 / GLSL ES 1.00):</p>
 <ul><li><code>1</code> is an <b>int</b></li><li><code>1.0</code> (or <code>1.</code>) is a <b>float</b></li></ul>
 <p>And the compiler <b>never converts between them for you</b>. So these all fail:</p>
-<pre class="code">float k = 1;        // ✗ int into float
-uv.x * 2            // ✗ float × int
-pow(x, 2)           // ✗ pow(float, int) doesn't exist</pre>
+<pre class="code">// a float to work with (fine: 0.5 has a dot)
+float x = 0.5;
+// ✗ error: 1 is an int, but k is a float
+float k = 1;
+// ✗ error: float × int is not allowed
+float a = x * 2;
+// ✗ error: there is no pow(float, int)
+float b = pow(x, 2);
+// ✓ fixed: every number that should be a float has a dot
+float c = pow(x * 2.0, 2.0);</pre>
 <div class="note">Fix: always write the dot. <code>2.0</code>, <code>0.0</code>, <code>1.0</code>. If you really have an int variable, convert it: <code>float(i)</code>.</div>
 <div class="tip">HLSL (Unity/Unreal) is relaxed and converts silently — so this habit bites people moving to GLSL. The <code>f</code> suffix (<code>0.5f</code>) is also <b>not</b> allowed in GLSL ES 1.00.</div>`,
           quiz: { q: 'Which line compiles?', options: ['float a = 2.0 * 3.0;', 'float a = 2.0 * 3;', 'float a = 6;'], answer: 0, explain: 'Only float × float. The others mix in an int.' },
@@ -233,19 +255,43 @@ pow(x, 2)           // ✗ pow(float, int) doesn't exist</pre>
           body: `<p>The shader below works with <code>2.0</code>. Write <code>2</code> instead and WebGL refuses to compile it. This is the real error message you'd get:</p>`,
           shader: { frag: 'col = vec3(uv.x * 2.0 - 0.5);' },
           caption: 'with 2.0 ✓',
-          code: '// try it in the Playground:\ncol = vec3(uv.x * 2 - 0.5);\n// ERROR: \'*\' : wrong operand types - no operation \'*\' exists\n//        that takes a left-hand operand of type \'float\'\n//        and a right operand of type \'const int\'',
+          code: `${FRAG_TOP}
+
+${MAIN_START}
+// ✗ "2" has no dot, so it is an int: float × int fails.
+// Try it in the Playground. The compiler answers:
+// ERROR: '*' : wrong operand types - no operation '*' exists
+//        that takes a left-hand operand of type 'float'
+//        and a right operand of type 'const int'
+col = vec3(uv.x * 2 - 0.5);
+${MAIN_END}`,
           after: '<p>Read errors calmly: "wrong operand types … float … int" = you mixed a float and an int. Find the number without a dot.</p>',
         },
         {
           title: 'bool and comparisons',
           body: `<p>Comparisons (<code>&gt; &lt; == &gt;= &lt;=</code>) produce a <b>bool</b>. <code>if</code> needs a bool — not a number:</p>
-<pre class="code">bool right = uv.x > 0.5;   // ✓
+<pre class="code">${FRAG_TOP}
+
+${MAIN_START}
+// ✓ a comparison gives a bool: true on the right half
+bool right = uv.x > 0.5;
+// ✓ if needs a bool: paint the right half white
 if (right) col = vec3(1.0);
-if (uv.x) …               // ✗ a float is not a bool</pre>
+// ✗ error: uv.x is a float, and if wants a bool
+if (uv.x) col = vec3(1.0);
+${MAIN_END}</pre>
 <p>To use a bool as a number, convert it: <code>float(right)</code> gives 1.0 or 0.0. Shader people often skip the bool altogether and use <code>step()</code>, which returns 0.0/1.0 directly.</p>`,
           controls: [{ name: 't', label: 'threshold', min: 0, max: 1, step: 0.05, value: 0.5 }],
           shader: (x) => ({ frag: 'bool right = uv.x > uT;\ncol = vec3(float(right));', uniforms: { uT: x.t } }),
-          code: (x) => `bool right = uv.x > ${f(x.t, 2)};\ncol = vec3(float(right)); // true → 1.0, false → 0.0`,
+          code: (x) => `${FRAG_TOP}
+
+${MAIN_START}
+// true where this pixel is right of the threshold
+bool right = uv.x > ${f(x.t, 2)};
+// turn the bool into a number (true → 1.0, false → 0.0)
+// and use it as the brightness
+col = vec3(float(right));
+${MAIN_END}`,
         },
         {
           title: 'Vectors are just bundles of floats',

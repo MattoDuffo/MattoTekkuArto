@@ -1,5 +1,5 @@
 // Topic — Interpolation & remapping: mix/lerp, inverse lerp, remap, gradients, gradient maps.
-import { tf, q, f, v, n, G, css, canvas2d } from './_kit.js';
+import { tf, q, f, v, n, G, css, canvas2d, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
 
 // ================================================================ helpers
 const GR = { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.1 };
@@ -83,15 +83,18 @@ export default {
   icon: '🔁',
   blurb: 'mix/lerp, inverse lerp, remap, gradients and gradient maps: moving between values.',
   cheatsheet: `
-<pre class="code">// lerp: t 0→a, 1→b
-mix(a, b, t) = a + (b - a) * t
-// inverse lerp: where is x? → t
-invLerp(a, b, x) = (x - a) / (b - a)
-// remap a..b → c..d
-remap(x, a, b, c, d)
-  = mix(c, d, invLerp(a, b, x))
-x * 0.5 + 0.5   // -1..1 → 0..1
-x * 2.0 - 1.0   // 0..1 → -1..1</pre>
+<pre class="math">lerp (t: 0 → a, 1 → b):     mix(a, b, t) = a + (b − a) × t
+inverse lerp (where is x?):  t = (x − a) / (b − a)
+remap a..b → c..d:           mix(c, d, (x − a) / (b − a))
+−1..1 → 0..1:                x × 0.5 + 0.5
+0..1 → −1..1:                x × 2 − 1</pre>
+<pre class="code">// inverse lerp: how far x is from a to b (0 at a, 1 at b)
+float invLerp(float a, float b, float x) {
+  // distance past a, as a fraction of the whole a..b range
+  return (x - a) / (b - a);
+}
+
+${decl('remap')}</pre>
 <ul>
 <li>t outside 0..1 <b>extrapolates</b> (goes past a or b). Use <code>saturate(t)</code> if that's not wanted.</li>
 <li>Every gradient = "compute a t per pixel, then mix". Linear: <code>dot(uv - 0.5, dir) + 0.5</code>. Radial: <code>length(uv - c) / r</code>.</li>

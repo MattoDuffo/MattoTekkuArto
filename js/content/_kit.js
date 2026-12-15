@@ -107,15 +107,19 @@ vec2 hash2(vec2 p) {
 }`,
   vnoise: `// value noise: smooth random hills, values 0..1
 float vnoise(vec2 p) {
-  // i = which grid cell we're in, f = where inside it (0..1)
+  // i = which grid cell we're in (its corner)
   vec2 i = floor(p);
+  // f = where we are inside that cell (0..1)
   vec2 f = fract(p);
   // smooth the blend (no creases at cell edges)
   vec2 u = f * f * (3.0 - 2.0 * f);
-  // random height at the 4 corners of the cell
+  // random height at the bottom-left corner
   float a = hash(i);
+  // … bottom-right corner
   float b = hash(i + vec2(1.0, 0.0));
+  // … top-left corner
   float c = hash(i + vec2(0.0, 1.0));
+  // … top-right corner
   float d = hash(i + vec2(1.0, 1.0));
   // blend bottom corners, top corners, then the two rows
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
@@ -129,23 +133,28 @@ vec2 grad2(vec2 p) {
 }`,
   gnoise: `// gradient (Perlin-style) noise: smooth hills, values ≈ 0..1
 float gnoise(vec2 p) {
-  // i = which grid cell we're in, f = where inside it (0..1)
+  // i = which grid cell we're in (its corner)
   vec2 i = floor(p);
+  // f = where we are inside that cell (0..1)
   vec2 f = fract(p);
   // smooth the blend (no creases at cell edges)
   vec2 u = f * f * (3.0 - 2.0 * f);
-  // each corner has a slope direction; dot = height of that slope here
+  // bottom-left corner's slope, measured at our spot (dot = height)
   float a = dot(grad2(i), f);
+  // … bottom-right corner's slope
   float b = dot(grad2(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+  // … top-left corner's slope
   float c = dot(grad2(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+  // … top-right corner's slope
   float d = dot(grad2(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
   // blend the 4 corners, then move from −0.7..0.7 to about 0..1
   return 0.5 + 0.7 * mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }`,
   fbm: `// fractal noise: 5 layers (octaves) of value noise added up
 float fbm(vec2 p) {
-  // running total, and the strength of the current layer
+  // running total of all layers
   float v = 0.0;
+  // strength of the current layer (first one: half)
   float a = 0.5;
   // 5 layers, each finer and fainter than the last
   for (int i = 0; i < 5; i++) {
@@ -161,8 +170,9 @@ float fbm(vec2 p) {
 }`,
   voronoi: `// cell noise: distance to the nearest random "seed" point
 float voronoi(vec2 p) {
-  // i = which grid cell we're in, f = where inside it (0..1)
+  // i = which grid cell we're in (its corner)
   vec2 i = floor(p);
+  // f = where we are inside that cell (0..1)
   vec2 f = fract(p);
   // closest distance found so far (start far away)
   float md = 8.0;
@@ -201,7 +211,7 @@ float sdBox(vec2 p, vec2 b) {
 }`,
   sdSegment: `// distance from p to the line segment a→b
 float sdSegment(vec2 p, vec2 a, vec2 b) {
-  // p and b, measured from a
+  // p and b, both measured from a
   vec2 pa = p - a, ba = b - a;
   // how far along the segment p's closest point is (0..1)
   float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);

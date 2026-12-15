@@ -1,5 +1,10 @@
 // Topic — Noise: controlled randomness for organic looks.
-import { tf, q, distinct, f, G, h, shaderView } from './_kit.js';
+import { tf, q, distinct, f, G, h, shaderView, FRAG_TOP, MAIN_START, MAIN_END, uniform, decl } from './_kit.js';
+
+// ---------------------------------------------------------------- display snippets (never fed to a shader)
+/** A complete fragment snippet: app inputs, then globals (uniforms, helper functions), then main(). */
+const frag = (globals, body) => [FRAG_TOP, ...[].concat(globals).filter(Boolean), `${MAIN_START}\n${body}\n${MAIN_END}`].join('\n\n');
+const U_TIME = uniform('float', 'uTime', 'seconds since the app started (the app sends it every frame)');
 
 // ---------------------------------------------------------------- JS mirrors (for graphs & answers)
 // A double-precision 1D hash, only used for drawing illustrative graphs.
@@ -112,17 +117,28 @@ export default {
   blurb: 'Controlled randomness: hashes, value & gradient noise, fBm, Voronoi and warping.',
   cheatsheet: `
 <p><b>Hash</b>: turns a position into a pseudo-random number in 0..1. Same input → same output, always.</p>
-<pre class="code">float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-hash(floor(uv * 8.0));   // one random value per cell (8×8 grid)</pre>
+<pre class="code">${frag(decl('hash'), `// one random grey per cell of an 8×8 grid
+col = vec3(hash(floor(uv * 8.0)));`)}</pre>
 <p><b>Value noise</b>: random values on grid corners, blended with the fade curve <code>f*f*(3.0-2.0*f)</code>.</p>
 <p><b>Gradient noise</b>: random <i>directions</i> on corners, <code>dot(gradient, offset)</code>, then blended. Less blocky.</p>
 <p><b>Frequency</b>: <code>noise(uv * k)</code> → k grid cells across. Bigger k = smaller features.</p>
-<pre class="code">// fBm: octaves of noise
-float v = 0.0, a = 0.5;
-for (int i = 0; i < 5; i++) {
-  v += a * vnoise(p);
-  p *= 2.0;   // lacunarity: frequency multiplier
-  a *= 0.5;   // gain: amplitude multiplier
+<pre class="code">${decl('vnoise')}
+
+// fBm: add up 5 layers (octaves) of noise
+float fbm(vec2 p) {
+  // running total, and the strength of the current layer
+  float v = 0.0, a = 0.5;
+  // one pass per octave
+  for (int i = 0; i < 5; i++) {
+    // add this layer
+    v += a * vnoise(p);
+    // lacunarity: next layer has 2× the detail
+    p *= 2.0;
+    // gain: next layer has half the strength
+    a *= 0.5;
+  }
+  // the sum, about 0..1
+  return v;
 }</pre>
 <p><b>Voronoi</b>: distance to the nearest random point (one per cell, check 3×3 neighbours). <b>F2−F1</b> → cracks.</p>
 <p><b>Masks</b>: <code>step(t, n)</code> / <code>smoothstep(t-w, t+w, n)</code>. <b>Warping</b>: <code>noise(p + k * noise2(p))</code>.</p>`,
@@ -141,7 +157,9 @@ for (int i = 0; i < 5; i++) {
 <p>What we want instead: a number that <i>looks</i> random, but is <b>always the same</b> for the same position.</p>
 <div class="analogy">📖 <b>Analogy:</b> instead of rolling a die, you look your seat number up in a big book of scrambled numbers. Seat 17 always gets the same number — but nobody could guess it from the seat number.</div>`,
           shader: { frag: 'col = vec3(hash(floor(uv * 160.0)));' },
-          code: '// every pixel looks up a "random" grey from its own position\ncol = vec3(hash(floor(uv * 160.0)));',
+          code: frag(decl('hash'), `// every pixel looks up a "random" grey from its own position
+// (a 160×160 grid: tiny cells, so it looks like TV static)
+col = vec3(hash(floor(uv * 160.0)));`),
         },
         {
           title: 'A hash is a number scrambler',
@@ -153,19 +171,26 @@ for (int i = 0; i < 5; i++) {
             fns: (v) => [{ f: (x) => { const y = Math.sin(x) * Math.pow(10, v.m); return y - Math.floor(y); }, label: 'fract(sin(x) * m)' }],
             opts: { xmin: 0, xmax: 6, ymin: -0.05, ymax: 1.05 },
           },
-          code: (v) => `float m = ${f(Math.pow(10, v.m), 1)};\nfloat r = fract(sin(x) * m);\n// real hash uses m ≈ 43758.5453`,
+          code: (v) => `// scramble one number x into a "random" 0..1
+float scramble(float x) {
+  // the multiplier from the slider (real hashes use ≈ 43758.5453)
+  float m = ${f(Math.pow(10, v.m), 1)};
+  // smooth wave × huge number, then keep only the digits after the dot
+  return fract(sin(x) * m);
+}`,
           after: '<div class="note">It isn\'t truly random — it\'s <b>pseudo-random</b>: a fixed formula that just looks messy. That\'s exactly what we need.</div>',
         },
         {
           title: 'Same input → same output',
           body: `<p>The prelude gives you <code>hash(vec2 p)</code>. It mixes x and y with a <code>dot</code>, then scrambles:</p>
-<pre class="code">float hash(vec2 p){
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}</pre>
+<pre class="code">${decl('hash')}</pre>
 <p>Because it's a formula, it's <b>deterministic</b>: the pattern below never flickers. To get a <i>different</i> pattern, change the input — e.g. add a <b>seed</b>. Slide the seed away and back: the old pattern returns exactly.</p>`,
           controls: [{ name: 's', label: 'seed', min: 0, max: 5, step: 1, value: 0 }],
           shader: (v) => ({ frag: 'col = vec3(hash(floor(uv * 8.0) + uSeed));', uniforms: { uSeed: v.s } }),
-          code: (v) => `vec2 cell = floor(uv * 8.0);\ncol = vec3(hash(cell + ${f(v.s)})); // seed ${v.s}`,
+          code: (v) => frag(decl('hash'), `// which cell of an 8×8 grid this pixel is in
+vec2 cell = floor(uv * 8.0);
+// adding the seed (${v.s}) shifts the input → a different pattern
+col = vec3(hash(cell + ${f(v.s)}));`),
           quiz: { q: 'You render the same frame twice with the same hash code. The noise will…', options: ['Be identical both times', 'Be different each time', 'Flicker randomly'], answer: 0, explain: 'A hash is a pure formula of its input. Same input, same output — no flicker.' },
         },
         {
@@ -176,7 +201,10 @@ for (int i = 0; i < 5; i++) {
 <p>Slide N: from a few big random tiles to (almost) per-pixel noise.</p>`,
           controls: [{ name: 'n', label: 'N (cells across)', min: 2, max: 64, step: 1, value: 6 }],
           shader: (v) => ({ frag: 'vec2 id = floor(uv * uN);\ncol = vec3(hash(id));', uniforms: { uN: v.n } }),
-          code: (v) => `vec2 id = floor(uv * ${f(v.n)}); // ${v.n}×${v.n} cells\ncol = vec3(hash(id));`,
+          code: (v) => frag(decl('hash'), `// cell id: the same for every pixel in a cell (${v.n}×${v.n} cells)
+vec2 id = floor(uv * ${f(v.n)});
+// same id → same random grey for the whole cell
+col = vec3(hash(id));`),
         },
         {
           title: 'Random colours & choices',
@@ -184,7 +212,14 @@ for (int i = 0; i < 5; i++) {
 <p>Use them for anything: a random colour, a random rotation, "is there a flower in this tile?" (<code>step(0.7, hash(id))</code>)…</p>`,
           controls: [{ name: 'p', label: 'chance threshold', min: 0, max: 1, step: 0.05, value: 0.6 }],
           shader: (v) => ({ frag: 'vec2 id = floor(uv * 6.0);\nvec3 rc = vec3(hash(id), hash(id + 7.0), hash(id + 13.0));\nfloat on = step(uP, hash(id + 31.0));\ncol = rc * on;', uniforms: { uP: v.p } }),
-          code: (v) => `vec2 id = floor(uv * 6.0);\nvec3 rc = vec3(hash(id), hash(id + 7.0), hash(id + 13.0));\nfloat on = step(${f(v.p, 2)}, hash(id + 31.0)); // ~${Math.round((1 - v.p) * 100)}% of tiles on\ncol = rc * on;`,
+          code: (v) => frag(decl('hash'), `// cell id in a 6×6 grid
+vec2 id = floor(uv * 6.0);
+// three unrelated random numbers (shifted inputs) → a random colour
+vec3 rc = vec3(hash(id), hash(id + 7.0), hash(id + 13.0));
+// a 4th random number decides on/off: ~${Math.round((1 - v.p) * 100)}% of tiles are on
+float on = step(${f(v.p, 2)}, hash(id + 31.0));
+// off tiles become black
+col = rc * on;`),
           after: '<div class="tip">💡 Unity Shader Graph: <b>Random Range</b> node is a hash like this. Unreal: there\'s no single node; people use a custom HLSL <code>frac(sin(dot(...)))</code> or a small noise texture.</div>',
           quiz: { q: 'Why do all pixels in one cell get the same random value with <code>hash(floor(uv * 6.0))</code>?', options: ['floor() gives them all the same integer cell id, so the hash input is identical', 'hash() averages the pixels of a cell', 'The GPU caches the first pixel\'s result'], answer: 0, explain: 'Same input → same output. floor() makes the input identical across the whole cell.' },
         },
@@ -295,7 +330,23 @@ for (int i = 0; i < 5; i++) {
             fns: (v) => [{ f: (x) => vn1(x, v.m), label: ['blocky', 'linear', 'smooth'][v.m] }],
             opts: { xmin: 0, xmax: 8, ymin: -0.05, ymax: 1.05, points: [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ x: i, y: rnd1(i), color: '#ff7ab2', r: 4 })) },
           },
-          code: (v) => `float i = floor(x);       // grid point on the left\nfloat t = fract(x);       // 0..1 position between points\nfloat a = hash1(i), b = hash1(i + 1.0);\n${['float y = a;                      // hold', 'float y = mix(a, b, t);           // straight line', 'float y = mix(a, b, t*t*(3.0-2.0*t)); // smooth'][v.m]}`,
+          code: (v) => `// a "random" number 0..1 for a whole number n
+float hash1(float n) {
+  // the same scramble trick as hash(), in 1D
+  return fract(sin(n) * 43758.5453);
+}
+
+// 1D value noise: the height of the line at position x
+float noise1(float x) {
+  // the grid point on the left
+  float i = floor(x);
+  // 0..1: how far we are towards the next grid point
+  float t = fract(x);
+  // random heights at the left and right grid points
+  float a = hash1(i);
+  float b = hash1(i + 1.0);
+${['  // blocky: just hold the left height\n  return a;', '  // linear: a straight line from a to b\n  return mix(a, b, t);', '  // smooth: fade from a to b, flat at both ends\n  return mix(a, b, t * t * (3.0 - 2.0 * t));'][v.m]}
+}`,
         },
         {
           title: 'Why the smooth fade?',
@@ -307,7 +358,11 @@ for (int i = 0; i < 5; i++) {
             fns: () => [{ f: (x) => x, label: 'linear: t' }, { f: fade, label: 'fade: t*t*(3-2t)' }],
             opts: (v) => ({ xmin: 0, xmax: 1, ymin: -0.05, ymax: 1.05, vlines: [{ x: v.t, color: '#888' }], points: [{ x: v.t, y: v.t, color: '#ffd479' }, { x: v.t, y: fade(v.t), color: '#6bdfff' }] }),
           },
-          code: (v) => `t          = ${f(v.t, 2)}\nfade(t)    = ${f(v.t, 2)} * ${f(v.t, 2)} * (3.0 - 2.0 * ${f(v.t, 2)}) = ${f(fade(v.t), 3)}`,
+          math: (v) => `t        = ${n3(v.t)}
+fade(t)  = t × t × (3 − 2t)
+         = ${n3(v.t)} × ${n3(v.t)} × (3 − 2 × ${n3(v.t)})
+         = ${n3(fade(v.t))}`,
+          mathLabel: '✏️ Worked numbers',
           after: '<div class="note">Near 0 and 1 the fade barely moves (flat ends). In the middle it moves faster. Flat ends = no creases.</div>',
         },
         {
@@ -320,7 +375,18 @@ for (int i = 0; i < 5; i++) {
             { name: 'g', label: 'show grid', min: 0, max: 1, step: 1, value: 1 },
           ],
           shader: (v) => ({ defs: VN_MODE, frag: 'vec2 p = uv * 5.0;\ncol = vec3(vnM(p, uM));\ncol = mix(col, vec3(1.0, 0.2, 0.3), gridLine(p) * uG);', uniforms: { uM: v.m, uG: v.g } }),
-          code: (v) => `vec2 p = uv * 5.0;\nvec2 i = floor(p), f = fract(p);\nvec2 u = ${['vec2(0.0); // no blending', 'f;         // linear', 'f*f*(3.0-2.0*f); // smooth fade'][v.m]}\nfloat bottom = mix(hash(i),              hash(i + vec2(1,0)), u.x);\nfloat top    = mix(hash(i + vec2(0,1)),  hash(i + vec2(1,1)), u.x);\ncol = vec3(mix(bottom, top, u.y));`,
+          code: (v) => frag(decl('hash'), `// 5 grid cells across the square
+vec2 p = uv * 5.0;
+// i = which cell we're in, f = where inside it (0..1)
+vec2 i = floor(p);
+vec2 f = fract(p);
+${['// blocky: blend amount always 0 → no blending\nvec2 u = vec2(0.0);', '// linear: blend amount = position in the cell\nvec2 u = f;', '// smooth: the fade curve, flat at both ends\nvec2 u = f * f * (3.0 - 2.0 * f);'][v.m]}
+// blend the two bottom corners along x
+float bottom = mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x);
+// blend the two top corners along x
+float top = mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x);
+// blend bottom row → top row along y
+col = vec3(mix(bottom, top, u.y));`),
           after: '<div class="tip">With linear blending, look for the star/diamond shapes along grid lines. The smooth fade hides them.</div>',
         },
         {
@@ -328,14 +394,8 @@ for (int i = 0; i < 5; i++) {
           body: `<p>The prelude's <code>vnoise(p)</code> is exactly this. Use it like any function: give it a position, get a smooth value in 0..1.</p>
 <p>Notice the result is still a bit "grid-aligned": bright and dark spots sit on grid points. The next concept fixes that.</p>`,
           shader: { frag: 'col = vec3(vnoise(uv * 6.0));' },
-          code: `float vnoise(vec2 p){
-  vec2 i = floor(p);                 // which cell
-  vec2 f = fract(p);                 // where inside it (0..1)
-  vec2 u = f * f * (3.0 - 2.0 * f);  // smooth fade
-  return mix(mix(hash(i),               hash(i + vec2(1.0, 0.0)), u.x),
-             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-col = vec3(vnoise(uv * 6.0));`,
+          code: frag(decl('vnoise'), `// smooth random hills, 6 cells across
+col = vec3(vnoise(uv * 6.0));`),
           quiz: { q: 'At an exact grid point (f = 0), what does value noise return?', options: ['Exactly that corner\'s hash value', 'Always 0.5', 'The average of 4 corners'], answer: 0, explain: 'u = 0 → mix picks the first value → hash(i). Value noise passes exactly through the random corner values.' },
         },
       ],
